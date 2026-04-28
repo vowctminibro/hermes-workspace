@@ -13,6 +13,8 @@ import {
 } from '@hugeicons/core-free-icons'
 import { Popover } from '@base-ui/react/popover'
 import { TERMINAL_CLEAR_EVENT } from '@/components/terminal-shortcut-listener'
+import { TerminalChatCompanion } from '@/components/terminal/terminal-chat-companion'
+import { BubbleChatIcon } from '@hugeicons/core-free-icons'
 import type { FitAddon } from 'xterm-addon-fit'
 import type * as FitAddonModule from 'xterm-addon-fit'
 import type { ITerminalAddon, Terminal } from 'xterm'
@@ -285,6 +287,15 @@ export function TerminalWorkspace({
   )
   const setTabLastCwd = useTerminalPanelStore(
     (state) => state.setTabLastCwd,
+  )
+  const chatPanelVisible = useTerminalPanelStore(
+    (state) => state.chatPanelVisible,
+  )
+  const chatPanelWidth = useTerminalPanelStore(
+    (state) => state.chatPanelWidth,
+  )
+  const toggleChatPanel = useTerminalPanelStore(
+    (state) => state.toggleChatPanel,
   )
 
   const [termHeight, setTermHeight] = useState<number | null>(null)
@@ -1322,6 +1333,26 @@ export function TerminalWorkspace({
         </div>
 
         <div className="flex items-center gap-0.5">
+          {isFullscreenMode ? (
+            <Button
+              size="icon-sm"
+              variant="ghost"
+              onClick={toggleChatPanel}
+              aria-label="Toggle AI companion"
+              title={chatPanelVisible ? 'Hide companion' : 'Show companion'}
+              className={cn(
+                chatPanelVisible
+                  ? 'bg-teal-500/15 text-teal-300 hover:bg-teal-500/25'
+                  : 'text-zinc-400 hover:bg-zinc-800 hover:text-zinc-50',
+              )}
+            >
+              <HugeiconsIcon
+                icon={BubbleChatIcon}
+                size={20}
+                strokeWidth={1.5}
+              />
+            </Button>
+          ) : null}
           <TerminalSettingsPopover darkChrome={isFullscreenMode} />
           {/* Debug — AI analyzes terminal output to suggest fixes */}
           <Button
@@ -1394,40 +1425,59 @@ export function TerminalWorkspace({
         </div>
       </div>
 
-      <div
-        className="relative flex-1 overflow-hidden bg-primary-50"
-        style={{ backgroundColor: TERMINAL_BG }}
-      >
-        {tabs.map(function renderTerminal(tab) {
-          // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- runtime safety
-          const isActive = tab.id === activeTab?.id
-          return (
-            <div
-              key={tab.id}
-              className={cn('absolute inset-0', isActive ? 'block' : 'hidden')}
-            >
+      <div className="flex min-h-0 flex-1">
+        <div
+          className="relative min-w-0 flex-1 overflow-hidden bg-primary-50"
+          style={{ backgroundColor: TERMINAL_BG }}
+        >
+          {tabs.map(function renderTerminal(tab) {
+            // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- runtime safety
+            const isActive = tab.id === activeTab?.id
+            return (
               <div
-                ref={function assignContainer(node) {
-                  if (node) {
-                    containerMapRef.current.set(tab.id, node)
-                    // Mount xterm only when this tab is the active one.
-                    // Inactive tabs are pre-rendered but stay un-attached
-                    // until the user switches to them. The activeTab
-                    // useEffect above also covers the switch path.
-                    if (isActive) ensureTerminalForTab(tab)
-                    return
-                  }
-                  containerMapRef.current.delete(tab.id)
-                }}
-                onClick={function tapToFocus() {
-                  terminalMapRef.current.get(tab.id)?.focus()
-                }}
-                className="h-full w-full bg-primary-50 font-mono text-primary-900"
-                style={{ backgroundColor: TERMINAL_BG }}
-              />
-            </div>
-          )
-        })}
+                key={tab.id}
+                className={cn(
+                  'absolute inset-0',
+                  isActive ? 'block' : 'hidden',
+                )}
+              >
+                <div
+                  ref={function assignContainer(node) {
+                    if (node) {
+                      containerMapRef.current.set(tab.id, node)
+                      // Mount xterm only when this tab is the active one.
+                      // Inactive tabs are pre-rendered but stay un-attached
+                      // until the user switches to them. The activeTab
+                      // useEffect above also covers the switch path.
+                      if (isActive) ensureTerminalForTab(tab)
+                      return
+                    }
+                    containerMapRef.current.delete(tab.id)
+                  }}
+                  onClick={function tapToFocus() {
+                    terminalMapRef.current.get(tab.id)?.focus()
+                  }}
+                  className="h-full w-full bg-primary-50 font-mono text-primary-900"
+                  style={{ backgroundColor: TERMINAL_BG }}
+                />
+              </div>
+            )
+          })}
+        </div>
+        {isFullscreenMode && chatPanelVisible ? (
+          <div
+            className="shrink-0 border-l border-zinc-800/70"
+            style={{ width: chatPanelWidth }}
+          >
+            <TerminalChatCompanion
+              getTerminalContext={function getCtx() {
+                if (!activeTab) return ''
+                return captureRecentTerminalOutput(activeTab.id)
+              }}
+              onRunCommand={handleRunDebugCommand}
+            />
+          </div>
+        ) : null}
       </div>
       </div>
 

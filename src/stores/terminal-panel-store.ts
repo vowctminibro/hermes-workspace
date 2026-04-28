@@ -13,6 +13,16 @@ export type TerminalConnectionState =
 
 export type TerminalCursorStyle = 'block' | 'bar' | 'underline'
 
+export type TerminalChatRole = 'user' | 'assistant'
+
+export type TerminalChatMessage = {
+  id: string
+  role: TerminalChatRole
+  content: string
+  /** True while the assistant message is still streaming chunks in. */
+  pending?: boolean
+}
+
 export type TerminalTab = {
   id: string
   title: string
@@ -32,6 +42,9 @@ type TerminalPanelState = {
   audioBell: boolean
   cursorStyle: TerminalCursorStyle
   fontSize: number
+  chatPanelVisible: boolean
+  chatPanelWidth: number
+  chatMessages: Array<TerminalChatMessage>
   setPanelOpen: (isOpen: boolean) => void
   togglePanel: () => void
   setPanelHeight: (height: number) => void
@@ -50,11 +63,22 @@ type TerminalPanelState = {
   setAudioBell: (enabled: boolean) => void
   setCursorStyle: (style: TerminalCursorStyle) => void
   setFontSize: (size: number) => void
+  setChatPanelVisible: (visible: boolean) => void
+  toggleChatPanel: () => void
+  setChatPanelWidth: (width: number) => void
+  addChatMessage: (message: TerminalChatMessage) => void
+  appendToChatMessage: (id: string, chunk: string) => void
+  finalizeChatMessage: (id: string) => void
+  removeChatMessage: (id: string) => void
+  clearChatMessages: () => void
 }
 
 const DEFAULT_TERMINAL_FONT_SIZE = 13
 const MIN_TERMINAL_FONT_SIZE = 10
 const MAX_TERMINAL_FONT_SIZE = 24
+const DEFAULT_CHAT_PANEL_WIDTH = 380
+const MIN_CHAT_PANEL_WIDTH = 280
+const MAX_CHAT_PANEL_WIDTH = 720
 
 function createDefaultTab(counter: number, cwd = '~'): TerminalTab {
   return {
@@ -79,6 +103,9 @@ export const useTerminalPanelStore = create<TerminalPanelState>()(
       audioBell: false,
       cursorStyle: 'block',
       fontSize: DEFAULT_TERMINAL_FONT_SIZE,
+      chatPanelVisible: false,
+      chatPanelWidth: DEFAULT_CHAT_PANEL_WIDTH,
+      chatMessages: [],
       setPanelOpen: function setPanelOpen(isOpen: boolean) {
         set({ isPanelOpen: isOpen })
       },
@@ -196,6 +223,47 @@ export const useTerminalPanelStore = create<TerminalPanelState>()(
         )
         set({ fontSize: clamped })
       },
+      setChatPanelVisible: function setChatPanelVisible(visible: boolean) {
+        set({ chatPanelVisible: visible })
+      },
+      toggleChatPanel: function toggleChatPanel() {
+        set((state) => ({ chatPanelVisible: !state.chatPanelVisible }))
+      },
+      setChatPanelWidth: function setChatPanelWidth(width: number) {
+        const clamped = Math.max(
+          MIN_CHAT_PANEL_WIDTH,
+          Math.min(MAX_CHAT_PANEL_WIDTH, Math.round(width)),
+        )
+        set({ chatPanelWidth: clamped })
+      },
+      addChatMessage: function addChatMessage(message: TerminalChatMessage) {
+        set((state) => ({ chatMessages: [...state.chatMessages, message] }))
+      },
+      appendToChatMessage: function appendToChatMessage(
+        id: string,
+        chunk: string,
+      ) {
+        set((state) => ({
+          chatMessages: state.chatMessages.map((msg) =>
+            msg.id === id ? { ...msg, content: msg.content + chunk } : msg,
+          ),
+        }))
+      },
+      finalizeChatMessage: function finalizeChatMessage(id: string) {
+        set((state) => ({
+          chatMessages: state.chatMessages.map((msg) =>
+            msg.id === id ? { ...msg, pending: false } : msg,
+          ),
+        }))
+      },
+      removeChatMessage: function removeChatMessage(id: string) {
+        set((state) => ({
+          chatMessages: state.chatMessages.filter((msg) => msg.id !== id),
+        }))
+      },
+      clearChatMessages: function clearChatMessages() {
+        set({ chatMessages: [] })
+      },
     }),
     {
       name: 'terminal-panel-state',
@@ -211,6 +279,10 @@ export const useTerminalPanelStore = create<TerminalPanelState>()(
           audioBell: state.audioBell,
           cursorStyle: state.cursorStyle,
           fontSize: state.fontSize,
+          chatPanelVisible: state.chatPanelVisible,
+          chatPanelWidth: state.chatPanelWidth,
+          // chatMessages are intentionally NOT persisted — companion chat
+          // is ephemeral per session, like a browser console scratchpad.
         }
       },
       onRehydrateStorage: function onRehydrateStorage() {
@@ -248,4 +320,7 @@ export {
   DEFAULT_TERMINAL_FONT_SIZE,
   MIN_TERMINAL_FONT_SIZE,
   MAX_TERMINAL_FONT_SIZE,
+  DEFAULT_CHAT_PANEL_WIDTH,
+  MIN_CHAT_PANEL_WIDTH,
+  MAX_CHAT_PANEL_WIDTH,
 }

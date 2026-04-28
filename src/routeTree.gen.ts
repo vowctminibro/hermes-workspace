@@ -52,6 +52,7 @@ import { Route as ApiModelsRouteImport } from './routes/api/models'
 import { Route as ApiMemoryRouteImport } from './routes/api/memory'
 import { Route as ApiMeChatStreamRouteImport } from './routes/api/me-chat-stream'
 import { Route as ApiLocalProvidersRouteImport } from './routes/api/local-providers'
+import { Route as ApiHubImageUploadRouteImport } from './routes/api/hub-image-upload'
 import { Route as ApiHubConfigRouteImport } from './routes/api/hub-config'
 import { Route as ApiHistoryRouteImport } from './routes/api/history'
 import { Route as ApiHermesTasksAssigneesRouteImport } from './routes/api/hermes-tasks-assignees'
@@ -96,6 +97,7 @@ import { Route as ApiKnowledgeReadRouteImport } from './routes/api/knowledge/rea
 import { Route as ApiKnowledgeListRouteImport } from './routes/api/knowledge/list'
 import { Route as ApiKnowledgeGraphRouteImport } from './routes/api/knowledge/graph'
 import { Route as ApiKnowledgeConfigRouteImport } from './routes/api/knowledge/config'
+import { Route as ApiHubImagesFilenameRouteImport } from './routes/api/hub-images.$filename'
 import { Route as ApiHermesTasksTaskIdRouteImport } from './routes/api/hermes-tasks.$taskId'
 import { Route as ApiHermesProxySplatRouteImport } from './routes/api/hermes-proxy/$'
 import { Route as ApiHermesJobsJobIdRouteImport } from './routes/api/hermes-jobs.$jobId'
@@ -315,6 +317,11 @@ const ApiMeChatStreamRoute = ApiMeChatStreamRouteImport.update({
 const ApiLocalProvidersRoute = ApiLocalProvidersRouteImport.update({
   id: '/api/local-providers',
   path: '/api/local-providers',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiHubImageUploadRoute = ApiHubImageUploadRouteImport.update({
+  id: '/api/hub-image-upload',
+  path: '/api/hub-image-upload',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ApiHubConfigRoute = ApiHubConfigRouteImport.update({
@@ -537,6 +544,11 @@ const ApiKnowledgeConfigRoute = ApiKnowledgeConfigRouteImport.update({
   path: '/api/knowledge/config',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiHubImagesFilenameRoute = ApiHubImagesFilenameRouteImport.update({
+  id: '/api/hub-images/$filename',
+  path: '/api/hub-images/$filename',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiHermesTasksTaskIdRoute = ApiHermesTasksTaskIdRouteImport.update({
   id: '/$taskId',
   path: '/$taskId',
@@ -598,6 +610,7 @@ export interface FileRoutesByFullPath {
   '/api/hermes-tasks-assignees': typeof ApiHermesTasksAssigneesRoute
   '/api/history': typeof ApiHistoryRoute
   '/api/hub-config': typeof ApiHubConfigRoute
+  '/api/hub-image-upload': typeof ApiHubImageUploadRoute
   '/api/local-providers': typeof ApiLocalProvidersRoute
   '/api/me-chat-stream': typeof ApiMeChatStreamRoute
   '/api/memory': typeof ApiMemoryRouteWithChildren
@@ -629,6 +642,7 @@ export interface FileRoutesByFullPath {
   '/api/hermes-jobs/$jobId': typeof ApiHermesJobsJobIdRoute
   '/api/hermes-proxy/$': typeof ApiHermesProxySplatRoute
   '/api/hermes-tasks/$taskId': typeof ApiHermesTasksTaskIdRoute
+  '/api/hub-images/$filename': typeof ApiHubImagesFilenameRoute
   '/api/knowledge/config': typeof ApiKnowledgeConfigRoute
   '/api/knowledge/graph': typeof ApiKnowledgeGraphRoute
   '/api/knowledge/list': typeof ApiKnowledgeListRoute
@@ -691,6 +705,7 @@ export interface FileRoutesByTo {
   '/api/hermes-tasks-assignees': typeof ApiHermesTasksAssigneesRoute
   '/api/history': typeof ApiHistoryRoute
   '/api/hub-config': typeof ApiHubConfigRoute
+  '/api/hub-image-upload': typeof ApiHubImageUploadRoute
   '/api/local-providers': typeof ApiLocalProvidersRoute
   '/api/me-chat-stream': typeof ApiMeChatStreamRoute
   '/api/memory': typeof ApiMemoryRouteWithChildren
@@ -722,6 +737,7 @@ export interface FileRoutesByTo {
   '/api/hermes-jobs/$jobId': typeof ApiHermesJobsJobIdRoute
   '/api/hermes-proxy/$': typeof ApiHermesProxySplatRoute
   '/api/hermes-tasks/$taskId': typeof ApiHermesTasksTaskIdRoute
+  '/api/hub-images/$filename': typeof ApiHubImagesFilenameRoute
   '/api/knowledge/config': typeof ApiKnowledgeConfigRoute
   '/api/knowledge/graph': typeof ApiKnowledgeGraphRoute
   '/api/knowledge/list': typeof ApiKnowledgeListRoute
@@ -786,6 +802,7 @@ export interface FileRoutesById {
   '/api/hermes-tasks-assignees': typeof ApiHermesTasksAssigneesRoute
   '/api/history': typeof ApiHistoryRoute
   '/api/hub-config': typeof ApiHubConfigRoute
+  '/api/hub-image-upload': typeof ApiHubImageUploadRoute
   '/api/local-providers': typeof ApiLocalProvidersRoute
   '/api/me-chat-stream': typeof ApiMeChatStreamRoute
   '/api/memory': typeof ApiMemoryRouteWithChildren
@@ -817,6 +834,7 @@ export interface FileRoutesById {
   '/api/hermes-jobs/$jobId': typeof ApiHermesJobsJobIdRoute
   '/api/hermes-proxy/$': typeof ApiHermesProxySplatRoute
   '/api/hermes-tasks/$taskId': typeof ApiHermesTasksTaskIdRoute
+  '/api/hub-images/$filename': typeof ApiHubImagesFilenameRoute
   '/api/knowledge/config': typeof ApiKnowledgeConfigRoute
   '/api/knowledge/graph': typeof ApiKnowledgeGraphRoute
   '/api/knowledge/list': typeof ApiKnowledgeListRoute
@@ -882,6 +900,7 @@ export interface FileRouteTypes {
     | '/api/hermes-tasks-assignees'
     | '/api/history'
     | '/api/hub-config'
+    | '/api/hub-image-upload'
     | '/api/local-providers'
     | '/api/me-chat-stream'
     | '/api/memory'
@@ -913,6 +932,7 @@ export interface FileRouteTypes {
     | '/api/hermes-jobs/$jobId'
     | '/api/hermes-proxy/$'
     | '/api/hermes-tasks/$taskId'
+    | '/api/hub-images/$filename'
     | '/api/knowledge/config'
     | '/api/knowledge/graph'
     | '/api/knowledge/list'
@@ -975,6 +995,7 @@ export interface FileRouteTypes {
     | '/api/hermes-tasks-assignees'
     | '/api/history'
     | '/api/hub-config'
+    | '/api/hub-image-upload'
     | '/api/local-providers'
     | '/api/me-chat-stream'
     | '/api/memory'
@@ -1006,6 +1027,7 @@ export interface FileRouteTypes {
     | '/api/hermes-jobs/$jobId'
     | '/api/hermes-proxy/$'
     | '/api/hermes-tasks/$taskId'
+    | '/api/hub-images/$filename'
     | '/api/knowledge/config'
     | '/api/knowledge/graph'
     | '/api/knowledge/list'
@@ -1069,6 +1091,7 @@ export interface FileRouteTypes {
     | '/api/hermes-tasks-assignees'
     | '/api/history'
     | '/api/hub-config'
+    | '/api/hub-image-upload'
     | '/api/local-providers'
     | '/api/me-chat-stream'
     | '/api/memory'
@@ -1100,6 +1123,7 @@ export interface FileRouteTypes {
     | '/api/hermes-jobs/$jobId'
     | '/api/hermes-proxy/$'
     | '/api/hermes-tasks/$taskId'
+    | '/api/hub-images/$filename'
     | '/api/knowledge/config'
     | '/api/knowledge/graph'
     | '/api/knowledge/list'
@@ -1164,6 +1188,7 @@ export interface RootRouteChildren {
   ApiHermesTasksAssigneesRoute: typeof ApiHermesTasksAssigneesRoute
   ApiHistoryRoute: typeof ApiHistoryRoute
   ApiHubConfigRoute: typeof ApiHubConfigRoute
+  ApiHubImageUploadRoute: typeof ApiHubImageUploadRoute
   ApiLocalProvidersRoute: typeof ApiLocalProvidersRoute
   ApiMeChatStreamRoute: typeof ApiMeChatStreamRoute
   ApiMemoryRoute: typeof ApiMemoryRouteWithChildren
@@ -1190,6 +1215,7 @@ export interface RootRouteChildren {
   ChatSessionKeyRoute: typeof ChatSessionKeyRoute
   ChatIndexRoute: typeof ChatIndexRoute
   ApiHermesProxySplatRoute: typeof ApiHermesProxySplatRoute
+  ApiHubImagesFilenameRoute: typeof ApiHubImagesFilenameRoute
   ApiKnowledgeConfigRoute: typeof ApiKnowledgeConfigRoute
   ApiKnowledgeGraphRoute: typeof ApiKnowledgeGraphRoute
   ApiKnowledgeListRoute: typeof ApiKnowledgeListRoute
@@ -1513,6 +1539,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiLocalProvidersRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/hub-image-upload': {
+      id: '/api/hub-image-upload'
+      path: '/api/hub-image-upload'
+      fullPath: '/api/hub-image-upload'
+      preLoaderRoute: typeof ApiHubImageUploadRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/hub-config': {
       id: '/api/hub-config'
       path: '/api/hub-config'
@@ -1821,6 +1854,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiKnowledgeConfigRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/hub-images/$filename': {
+      id: '/api/hub-images/$filename'
+      path: '/api/hub-images/$filename'
+      fullPath: '/api/hub-images/$filename'
+      preLoaderRoute: typeof ApiHubImagesFilenameRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/hermes-tasks/$taskId': {
       id: '/api/hermes-tasks/$taskId'
       path: '/$taskId'
@@ -1984,6 +2024,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiHermesTasksAssigneesRoute: ApiHermesTasksAssigneesRoute,
   ApiHistoryRoute: ApiHistoryRoute,
   ApiHubConfigRoute: ApiHubConfigRoute,
+  ApiHubImageUploadRoute: ApiHubImageUploadRoute,
   ApiLocalProvidersRoute: ApiLocalProvidersRoute,
   ApiMeChatStreamRoute: ApiMeChatStreamRoute,
   ApiMemoryRoute: ApiMemoryRouteWithChildren,
@@ -2010,6 +2051,7 @@ const rootRouteChildren: RootRouteChildren = {
   ChatSessionKeyRoute: ChatSessionKeyRoute,
   ChatIndexRoute: ChatIndexRoute,
   ApiHermesProxySplatRoute: ApiHermesProxySplatRoute,
+  ApiHubImagesFilenameRoute: ApiHubImagesFilenameRoute,
   ApiKnowledgeConfigRoute: ApiKnowledgeConfigRoute,
   ApiKnowledgeGraphRoute: ApiKnowledgeGraphRoute,
   ApiKnowledgeListRoute: ApiKnowledgeListRoute,

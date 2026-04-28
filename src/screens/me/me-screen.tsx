@@ -15,8 +15,10 @@ import { HugeiconsIcon } from '@hugeicons/react'
 import {
   Add01Icon,
   BubbleChatIcon,
+  Building01Icon,
   Cancel01Icon,
   CommandLineIcon,
+  CreditCardIcon,
   Delete02Icon,
   LinkSquare02Icon,
   PencilEdit02Icon,
@@ -30,6 +32,8 @@ import { MeCompanionPanel } from '@/screens/me/me-companion-panel'
 type LinkRow = { label: string; url: string; icon: string }
 type ToolRow = { name: string; category: string; note: string }
 type WorkRow = { name: string; description: string; status: string }
+type CommunityRow = { name: string; role: string; url: string }
+type SubscriptionRow = { name: string; cost: string; renews: string }
 
 type HubConfig = {
   current_focus?: { title?: string; description?: string; updated_at?: string }
@@ -46,7 +50,9 @@ type HubConfig = {
     description?: string
     status?: string
   }>
+  communities?: Array<{ name?: string; role?: string; url?: string }>
   goals?: { this_week?: Array<string>; long_term?: Array<string> }
+  subscriptions?: Array<{ name?: string; cost?: string; renews?: string }>
 }
 
 const REFRESH_INTERVAL_MS = 30_000
@@ -103,7 +109,9 @@ export function MeScreen() {
   const identity = config?.identity ?? {}
   const tools = config?.tools ?? []
   const workCategories = config?.work_categories ?? []
+  const communities = config?.communities ?? []
   const goals = config?.goals ?? {}
+  const subscriptions = config?.subscriptions ?? []
   const links = identity.links ?? []
 
   return (
@@ -189,6 +197,15 @@ export function MeScreen() {
               rows={tools}
               onUpdate={(rows) => updateField('tools', rows)}
               className="lg:col-span-3"
+            />
+            <CommunitiesCard
+              rows={communities}
+              onUpdate={(rows) => updateField('communities', rows)}
+              className="lg:col-span-2"
+            />
+            <SubscriptionsCard
+              rows={subscriptions}
+              onUpdate={(rows) => updateField('subscriptions', rows)}
             />
           </div>
         </div>
@@ -305,7 +322,9 @@ function ProfileCard({
     focus_title: '',
   })
   const [saving, setSaving] = useState(false)
+  const [uploading, setUploading] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const fileInputRef = useRef<HTMLInputElement>(null)
 
   const begin = () => {
     setDraft({
@@ -317,6 +336,36 @@ function ProfileCard({
     })
     setError(null)
     setEditing(true)
+  }
+
+  const onPickFile = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0]
+    event.target.value = ''
+    if (!file) return
+    setError(null)
+    setUploading(true)
+    try {
+      const form = new FormData()
+      form.append('file', file)
+      const res = await fetch('/api/hub-image-upload', {
+        method: 'POST',
+        credentials: 'same-origin',
+        body: form,
+      })
+      const body = (await res.json().catch(() => ({}))) as {
+        ok?: boolean
+        url?: string
+        error?: string
+      }
+      if (!res.ok || !body.ok || !body.url) {
+        throw new Error(body.error ?? `upload ${res.status}`)
+      }
+      setDraft((d) => ({ ...d, avatar_url: body.url ?? '' }))
+    } catch (err) {
+      setError((err as Error).message)
+    } finally {
+      setUploading(false)
+    }
   }
 
   const save = async () => {
@@ -366,15 +415,63 @@ function ProfileCard({
             className={inputClass()}
             disabled={saving}
           />
-          <input
-            value={draft.avatar_url}
-            placeholder="Avatar URL (paste a link to a photo)"
-            onChange={(e) =>
-              setDraft({ ...draft, avatar_url: e.target.value })
-            }
-            className={inputClass()}
-            disabled={saving}
-          />
+          <div className="space-y-1.5">
+            <div className="flex items-center gap-2">
+              {draft.avatar_url ? (
+                <img
+                  src={draft.avatar_url}
+                  alt=""
+                  className="size-12 shrink-0 rounded-full object-cover ring-2 ring-amber-400/30"
+                  onError={(e) => {
+                    ;(e.currentTarget as HTMLImageElement).style.opacity =
+                      '0.3'
+                  }}
+                />
+              ) : (
+                <div className="flex size-12 shrink-0 items-center justify-center rounded-full bg-amber-500/15 text-amber-200">
+                  <HugeiconsIcon
+                    icon={UserIcon}
+                    size={20}
+                    strokeWidth={1.5}
+                  />
+                </div>
+              )}
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                disabled={saving || uploading}
+                className="rounded-md border border-amber-500/30 px-3 py-1.5 text-[12px] text-amber-100 hover:bg-amber-500/10 disabled:opacity-40"
+              >
+                {uploading ? 'Uploading…' : 'Upload photo'}
+              </button>
+              {draft.avatar_url ? (
+                <button
+                  type="button"
+                  onClick={() => setDraft({ ...draft, avatar_url: '' })}
+                  disabled={saving || uploading}
+                  className="text-[11px] text-amber-100/40 hover:text-rose-300"
+                >
+                  Remove
+                </button>
+              ) : null}
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept="image/png,image/jpeg,image/webp,image/gif"
+                onChange={onPickFile}
+                className="hidden"
+              />
+            </div>
+            <input
+              value={draft.avatar_url}
+              placeholder="…or paste a URL"
+              onChange={(e) =>
+                setDraft({ ...draft, avatar_url: e.target.value })
+              }
+              className={inputClass()}
+              disabled={saving || uploading}
+            />
+          </div>
           <input
             value={draft.status}
             placeholder="Status pill, e.g. ‘deep work · Q2 launch prep’"
@@ -576,6 +673,174 @@ function ToolsCard({
         )
       }}
       className={className}
+      onUpdate={onUpdate}
+    />
+  )
+}
+
+function CommunitiesCard({
+  rows,
+  onUpdate,
+  className,
+}: {
+  rows: HubConfig['communities']
+  onUpdate: (rows: Array<CommunityRow>) => Promise<void>
+  className?: string
+}) {
+  return (
+    <ListEditorCard<CommunityRow>
+      title="Communities"
+      icon={
+        <HugeiconsIcon icon={Building01Icon} size={14} strokeWidth={1.5} />
+      }
+      hint="Groups you run, advise, or are core to"
+      rows={(rows ?? []).map((r) => ({
+        name: r.name ?? '',
+        role: r.role ?? '',
+        url: r.url ?? '',
+      }))}
+      empty="No communities yet — add ContributionDAO, Story Protocol, …"
+      newRow={() => ({ name: '', role: '', url: '' })}
+      fields={[
+        { key: 'name', placeholder: 'Community name' },
+        { key: 'role', placeholder: 'Your role, e.g. "Community Manager"' },
+        { key: 'url', placeholder: 'Optional URL' },
+      ]}
+      renderDisplay={(rows) => (
+        <ul className="grid gap-2.5 sm:grid-cols-2">
+          {rows.map((r, i) => {
+            const inner = (
+              <div className="flex items-center gap-2.5 rounded-xl border border-amber-500/15 bg-black/25 p-3 transition-colors hover:border-amber-400/30">
+                <div className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-amber-500/15 text-amber-200">
+                  <HugeiconsIcon
+                    icon={Building01Icon}
+                    size={16}
+                    strokeWidth={1.5}
+                  />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <div className="text-[13px] font-semibold text-amber-50">
+                    {r.name || '(unnamed)'}
+                  </div>
+                  {r.role ? (
+                    <div className="text-[11px] text-amber-100/60">{r.role}</div>
+                  ) : null}
+                </div>
+              </div>
+            )
+            return (
+              <li key={`${r.name}-${i}`}>
+                {r.url ? (
+                  <a
+                    href={r.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="block"
+                  >
+                    {inner}
+                  </a>
+                ) : (
+                  inner
+                )}
+              </li>
+            )
+          })}
+        </ul>
+      )}
+      className={className}
+      onUpdate={onUpdate}
+    />
+  )
+}
+
+/**
+ * Pull a per-month dollar figure out of a free-form cost string. Recognises
+ * "$200/mo", "$200 / month", "200 USD per month", "$2400/year",
+ * "free", and so on. Anything we can't parse contributes 0 — the user
+ * can still write narrative cost like "Token Plan" without breaking
+ * the burn pill.
+ */
+function parseMonthlyBurn(cost: string): number {
+  const c = cost.trim().toLowerCase()
+  if (!c || /(free|gratis|0)/.test(c) && !/\d/.test(c)) return 0
+  const num = c.match(/(\d+(?:\.\d+)?)/)
+  if (!num) return 0
+  const value = Number(num[1])
+  if (!Number.isFinite(value)) return 0
+  if (/(year|yr|annual)/.test(c)) return value / 12
+  if (/(week|wk)/.test(c)) return value * 4.345
+  if (/(day|daily)/.test(c)) return value * 30
+  // Default: assume monthly
+  return value
+}
+
+function SubscriptionsCard({
+  rows,
+  onUpdate,
+}: {
+  rows: HubConfig['subscriptions']
+  onUpdate: (rows: Array<SubscriptionRow>) => Promise<void>
+}) {
+  const monthlyTotal = (rows ?? []).reduce(
+    (sum, r) => sum + parseMonthlyBurn(r.cost ?? ''),
+    0,
+  )
+  const formatted = monthlyTotal > 0 ? `$${monthlyTotal.toFixed(0)}/mo` : '—'
+  return (
+    <ListEditorCard<SubscriptionRow>
+      title="Subscriptions"
+      icon={
+        <HugeiconsIcon icon={CreditCardIcon} size={14} strokeWidth={1.5} />
+      }
+      hint={
+        rows && rows.length > 0
+          ? `${rows.length} active · ~${formatted} burn`
+          : undefined
+      }
+      rows={(rows ?? []).map((r) => ({
+        name: r.name ?? '',
+        cost: r.cost ?? '',
+        renews: r.renews ?? '',
+      }))}
+      empty="No subscriptions yet — add Claude Max, MiniMax, hosting, …"
+      newRow={() => ({ name: '', cost: '', renews: '' })}
+      fields={[
+        { key: 'name', placeholder: 'Service name' },
+        { key: 'cost', placeholder: 'Cost, e.g. "$200/mo" or "$2400/year"' },
+        { key: 'renews', placeholder: 'Renews / window, e.g. "2026-05-05"' },
+      ]}
+      renderDisplay={(rows) => (
+        <ul className="space-y-1.5">
+          {rows.map((r, i) => {
+            const monthly = parseMonthlyBurn(r.cost)
+            return (
+              <li
+                key={`${r.name}-${i}`}
+                className="flex items-center justify-between gap-3 rounded-md bg-black/25 px-3 py-2 text-[13px]"
+              >
+                <div className="min-w-0">
+                  <div className="font-medium text-amber-50">
+                    {r.name || '(unnamed)'}
+                  </div>
+                  {r.renews ? (
+                    <div className="text-[10px] text-amber-100/40">
+                      renews {r.renews}
+                    </div>
+                  ) : null}
+                </div>
+                <div className="shrink-0 text-right">
+                  <div className="text-amber-100/80">{r.cost || '—'}</div>
+                  {monthly > 0 && !/\/mo/.test(r.cost.toLowerCase()) ? (
+                    <div className="text-[10px] text-amber-100/40 tabular-nums">
+                      ≈ ${monthly.toFixed(0)}/mo
+                    </div>
+                  ) : null}
+                </div>
+              </li>
+            )
+          })}
+        </ul>
+      )}
       onUpdate={onUpdate}
     />
   )

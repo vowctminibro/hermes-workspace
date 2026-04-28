@@ -142,7 +142,11 @@ function toDebugAnalysis(value: unknown): DebugAnalysis | null {
   }
 }
 
-function TerminalSettingsPopover() {
+function TerminalSettingsPopover({
+  darkChrome = false,
+}: {
+  darkChrome?: boolean
+}) {
   const cursorStyle = useTerminalPanelStore((state) => state.cursorStyle)
   const setCursorStyle = useTerminalPanelStore((state) => state.setCursorStyle)
   const audioBell = useTerminalPanelStore((state) => state.audioBell)
@@ -165,6 +169,10 @@ function TerminalSettingsPopover() {
             variant="ghost"
             aria-label="Terminal settings"
             title="Terminal settings"
+            className={cn(
+              darkChrome &&
+                'text-zinc-400 hover:bg-zinc-800 hover:text-zinc-50',
+            )}
           />
         }
       >
@@ -779,7 +787,7 @@ export function TerminalWorkspace({
         theme: {
           background: TERMINAL_BG,
           foreground: '#e6e6e6',
-          cursor: '#ea580c',
+          cursor: '#14b8a6',
           selectionBackground: '#2b2b2b',
         },
       })
@@ -1151,18 +1159,56 @@ export function TerminalWorkspace({
     }
   }, [])
 
+  const isFullscreenMode = mode === 'fullscreen'
+  const totalTabs = tabs.length
+  const liveTabs = tabs.filter(function isLive(t) {
+    return t.connectionState === 'connected'
+  }).length
+
   return (
     <div
-      className="relative flex min-h-0 flex-col bg-primary-50"
+      className={cn(
+        'relative flex min-h-0 flex-col',
+        isFullscreenMode ? 'bg-primary-50 p-3' : 'bg-primary-50',
+      )}
       style={
         termHeight
           ? { height: termHeight, maxHeight: termHeight }
           : { height: '100%' }
       }
     >
-      {/* fullscreen header removed — tab bar handles everything */}
-
-      <div className="flex h-8 items-center border-b border-primary-300 bg-primary-100 px-1">
+      <div
+        className={cn(
+          'flex min-h-0 flex-1 flex-col overflow-hidden',
+          isFullscreenMode &&
+            'rounded-xl border border-zinc-800/70 bg-zinc-950 shadow-2xl ring-1 ring-black/5',
+        )}
+      >
+      {isFullscreenMode ? (
+        <div className="flex h-9 shrink-0 items-center justify-between border-b border-zinc-800/80 bg-zinc-900/80 px-3 text-[11px] tracking-wide text-zinc-400">
+          <div className="flex items-center gap-2">
+            <span className="size-1.5 rounded-full bg-teal-400/90 shadow-[0_0_6px] shadow-teal-400/60" />
+            <span className="font-medium uppercase text-zinc-300">
+              Terminal
+            </span>
+            <span className="text-zinc-600">·</span>
+            <span className="tabular-nums">
+              {liveTabs}/{totalTabs} live
+            </span>
+          </div>
+          <div className="flex items-center gap-3 text-[10px] uppercase tracking-wider text-zinc-500">
+            <span>tmux-backed · refresh-safe</span>
+          </div>
+        </div>
+      ) : null}
+      <div
+        className={cn(
+          'flex items-center px-1.5',
+          isFullscreenMode
+            ? 'h-10 border-b border-zinc-800/70 bg-zinc-900/60'
+            : 'h-8 border-b border-primary-300 bg-primary-100',
+        )}
+      >
         <div className="flex min-w-0 flex-1 items-center overflow-x-auto">
           {tabs.map(function renderTab(tab) {
             // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- runtime safety
@@ -1186,10 +1232,15 @@ export function TerminalWorkspace({
                   })
                 }}
                 className={cn(
-                  'group relative flex h-8 max-w-[220px] items-center gap-2 px-3 text-xs text-primary-700 transition-colors',
-                  isActive
-                    ? 'bg-primary-50 text-primary-900'
-                    : 'hover:bg-primary-200/70',
+                  'group relative flex max-w-[220px] items-center gap-2 rounded-lg px-3 text-xs transition-all duration-150',
+                  isFullscreenMode ? 'h-8 mx-0.5' : 'h-8',
+                  isFullscreenMode
+                    ? isActive
+                      ? 'bg-zinc-800/90 text-zinc-50 shadow-sm shadow-black/30'
+                      : 'text-zinc-400 hover:bg-zinc-800/40 hover:text-zinc-200'
+                    : isActive
+                      ? 'bg-primary-50 text-primary-900'
+                      : 'text-primary-700 hover:bg-primary-200/70',
                 )}
               >
                 <span
@@ -1248,7 +1299,12 @@ export function TerminalWorkspace({
                         handleCloseTab(tab)
                       }
                     }}
-                    className="hidden rounded p-0.5 text-primary-600 hover:bg-primary-300 hover:text-primary-900 group-hover:inline-flex"
+                    className={cn(
+                      'hidden rounded p-0.5 group-hover:inline-flex',
+                      isFullscreenMode
+                        ? 'text-zinc-500 hover:bg-zinc-700 hover:text-zinc-100'
+                        : 'text-primary-600 hover:bg-primary-300 hover:text-primary-900',
+                    )}
                   >
                     <HugeiconsIcon
                       icon={Cancel01Icon}
@@ -1257,19 +1313,16 @@ export function TerminalWorkspace({
                     />
                   </span>
                 ) : null}
-                <span
-                  className={cn(
-                    'pointer-events-none absolute inset-x-2 bottom-0 h-0.5 rounded-full bg-[#ea580c] transition-opacity',
-                    isActive ? 'opacity-100' : 'opacity-0',
-                  )}
-                />
+                {isActive && !isFullscreenMode ? (
+                  <span className="pointer-events-none absolute inset-x-2 bottom-0 h-0.5 rounded-full bg-teal-500 transition-opacity" />
+                ) : null}
               </button>
             )
           })}
         </div>
 
         <div className="flex items-center gap-0.5">
-          <TerminalSettingsPopover />
+          <TerminalSettingsPopover darkChrome={isFullscreenMode} />
           {/* Debug — AI analyzes terminal output to suggest fixes */}
           <Button
             size="icon-sm"
@@ -1278,6 +1331,10 @@ export function TerminalWorkspace({
             disabled={debugLoading}
             aria-label="AI Debug analysis"
             title="AI Debug — analyze terminal output"
+            className={cn(
+              isFullscreenMode &&
+                'text-zinc-400 hover:bg-zinc-800 hover:text-zinc-50',
+            )}
           >
             🔍
           </Button>
@@ -1287,6 +1344,10 @@ export function TerminalWorkspace({
             onClick={handleCreateTab}
             aria-label="New terminal tab"
             title="New tab"
+            className={cn(
+              isFullscreenMode &&
+                'text-zinc-400 hover:bg-zinc-800 hover:text-zinc-50',
+            )}
           >
             <HugeiconsIcon icon={Add01Icon} size={20} strokeWidth={1.5} />
           </Button>
@@ -1367,6 +1428,7 @@ export function TerminalWorkspace({
             </div>
           )
         })}
+      </div>
       </div>
 
       {/* Mobile input bar moved to WorkspaceShell as a sibling to prevent re-render freeze */}

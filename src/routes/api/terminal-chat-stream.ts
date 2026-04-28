@@ -2,13 +2,21 @@
  * /api/terminal-chat-stream — slim chat completion endpoint backing the
  * terminal companion panel.
  *
- * Accepts a free-form message history plus an optional terminal context
- * snippet, prepends a system prompt that primes the model to suggest
- * shell commands as fenced bash blocks (the UI parses these and offers
- * one-click "Run in terminal"), and streams content chunks back as SSE.
+ * Talks to MiniMax directly (the user's primary model in this project's
+ * Hermes config) instead of routing through the gateway's
+ * /v1/chat/completions — at the time this was wired up, the gateway
+ * answered that path with zero-token completions. Going direct keeps the
+ * companion responsive.
+ *
+ * Strips MiniMax's <think>…</think> reasoning blocks so only the user-
+ * facing response reaches the client. The system prompt nudges replies
+ * toward fenced ```bash code blocks for the UI's one-click "Run".
  *
  * Body: { messages: [{role, content}, …], terminalContext?: string }
  */
+import { readFileSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { join } from 'node:path'
 import { createFileRoute } from '@tanstack/react-router'
 import { requireLocalOrAuth } from '../../server/auth-middleware'
 import {
@@ -17,8 +25,45 @@ import {
   rateLimitResponse,
   requireJsonContentType,
 } from '../../server/rate-limit'
-import { openaiChat } from '../../server/openai-compat-api'
-import type { OpenAICompatMessage } from '../../server/openai-compat-api'
+
+/**
+ * Hermes API keys live in ~/.hermes/.env (per project convention) but vite
+ * only auto-loads hermes-workspace/.env. Lazy-merge the parent file once on
+ * first call so MINIMAX_API_KEY / XIAOMI_API_KEY are available without
+ * forcing the user to duplicate secrets into the workspace's own .env.
+ */
+let hermesEnvLoaded = false
+function ensureHermesEnvLoaded(): void {
+  if (hermesEnvLoaded) return
+  hermesEnvLoaded = true
+  const hermesHome = process.env.HERMES_HOME || join(homedir(), '.hermes')
+  const envPath = join(hermesHome, '.env')
+  let raw: string
+  try {
+    raw = readFileSync(envPath, 'utf8')
+  } catch {
+    return
+  }
+  for (const line of raw.split('\n')) {
+    const trimmed = line.trim()
+    if (!trimmed || trimmed.startsWith('#')) continue
+    const eq = trimmed.indexOf('=')
+    if (eq === -1) continue
+    const key = trimmed.slice(0, eq).trim()
+    let value = trimmed.slice(eq + 1).trim()
+    if (
+      (value.startsWith('"') && value.endsWith('"')) ||
+      (value.startsWith("'") && value.endsWith("'"))
+    ) {
+      value = value.slice(1, -1)
+    }
+    if (key && !(key in process.env)) {
+      process.env[key] = value
+    }
+  }
+}
+
+type ChatMessage = { role: string; content: string }
 
 const SYSTEM_PROMPT = [
   'You are a concise terminal companion embedded next to the user’s shell.',
@@ -33,13 +78,9 @@ const SYSTEM_PROMPT = [
 const MAX_HISTORY_MESSAGES = 24
 const MAX_TERMINAL_CONTEXT_BYTES = 4000
 
-function sanitizeContent(value: unknown): string {
-  return typeof value === 'string' ? value : ''
-}
-
-function readMessages(value: unknown): Array<OpenAICompatMessage> {
+function readMessages(value: unknown): Array<ChatMessage> {
   if (!Array.isArray(value)) return []
-  const out: Array<OpenAICompatMessage> = []
+  const out: Array<ChatMessage> = []
   for (const entry of value) {
     if (!entry || typeof entry !== 'object') continue
     const record = entry as Record<string, unknown>
@@ -47,12 +88,93 @@ function readMessages(value: unknown): Array<OpenAICompatMessage> {
       typeof record.role === 'string' && record.role.trim()
         ? record.role.trim()
         : ''
-    const content = sanitizeContent(record.content)
+    const content = typeof record.content === 'string' ? record.content : ''
     if (!role || !content) continue
     if (role !== 'user' && role !== 'assistant' && role !== 'system') continue
     out.push({ role, content })
   }
   return out.slice(-MAX_HISTORY_MESSAGES)
+}
+
+/**
+ * Streaming filter that drops everything between <think> and </think>
+ * markers (MiniMax emits its chain-of-thought there). Buffers a few
+ * trailing bytes so partial markers spanning chunks are recognised.
+ */
+class ThinkStripper {
+  private buffer = ''
+  private inThink = false
+  private static readonly OPEN = '<think>'
+  private static readonly CLOSE = '</think>'
+
+  push(chunk: string): string {
+    this.buffer += chunk
+    let output = ''
+    while (true) {
+      if (this.inThink) {
+        const idx = this.buffer.indexOf(ThinkStripper.CLOSE)
+        if (idx === -1) {
+          // Hold back enough bytes to spot a future close that gets split
+          // across chunks.
+          const keep = ThinkStripper.CLOSE.length - 1
+          this.buffer = this.buffer.slice(-keep)
+          return output
+        }
+        this.buffer = this.buffer.slice(idx + ThinkStripper.CLOSE.length)
+        this.inThink = false
+      } else {
+        const idx = this.buffer.indexOf(ThinkStripper.OPEN)
+        if (idx === -1) {
+          // Emit everything except the last few bytes (might be a partial
+          // <think> opener).
+          const keep = ThinkStripper.OPEN.length - 1
+          const safe = Math.max(0, this.buffer.length - keep)
+          output += this.buffer.slice(0, safe)
+          this.buffer = this.buffer.slice(safe)
+          return output
+        }
+        output += this.buffer.slice(0, idx)
+        this.buffer = this.buffer.slice(idx + ThinkStripper.OPEN.length)
+        this.inThink = true
+      }
+    }
+  }
+
+  flush(): string {
+    if (this.inThink) return ''
+    const remaining = this.buffer
+    this.buffer = ''
+    return remaining
+  }
+}
+
+type ProviderConfig = {
+  baseUrl: string
+  apiKey: string
+  model: string
+}
+
+function pickProvider(): ProviderConfig | null {
+  const minimaxKey = process.env.MINIMAX_API_KEY
+  if (minimaxKey) {
+    return {
+      baseUrl: (process.env.MINIMAX_BASE_URL || 'https://api.minimax.io/v1')
+        .replace(/\/+$/, ''),
+      apiKey: minimaxKey,
+      model: process.env.MINIMAX_MODEL || 'MiniMax-M2.7',
+    }
+  }
+  const xiaomiKey = process.env.XIAOMI_API_KEY
+  if (xiaomiKey) {
+    return {
+      baseUrl: (
+        process.env.XIAOMI_BASE_URL || 'https://token-plan-sgp.xiaomimimo.com/v1'
+      ).replace(/\/+$/, ''),
+      apiKey: xiaomiKey,
+      model: process.env.XIAOMI_MODEL || 'mimo-v2-pro',
+    }
+  }
+  return null
 }
 
 export const Route = createFileRoute('/api/terminal-chat-stream')({
@@ -72,6 +194,19 @@ export const Route = createFileRoute('/api/terminal-chat-stream')({
           return rateLimitResponse()
         }
 
+        ensureHermesEnvLoaded()
+        const provider = pickProvider()
+        if (!provider) {
+          return new Response(
+            JSON.stringify({
+              ok: false,
+              error:
+                'No model provider configured. Set MINIMAX_API_KEY or XIAOMI_API_KEY in ~/.hermes/.env.',
+            }),
+            { status: 503, headers: { 'Content-Type': 'application/json' } },
+          )
+        }
+
         const body = (await request.json().catch(() => ({}))) as Record<
           string,
           unknown
@@ -89,7 +224,7 @@ export const Route = createFileRoute('/api/terminal-chat-stream')({
             ? body.terminalContext.slice(-MAX_TERMINAL_CONTEXT_BYTES)
             : ''
 
-        const finalMessages: Array<OpenAICompatMessage> = [
+        const finalMessages: Array<ChatMessage> = [
           { role: 'system', content: SYSTEM_PROMPT },
         ]
         if (terminalContext.trim()) {
@@ -113,18 +248,67 @@ export const Route = createFileRoute('/api/terminal-chat-stream')({
                 ),
               )
             }
+            const stripper = new ThinkStripper()
             try {
-              const generator = await openaiChat(finalMessages, {
-                stream: true,
-              })
-              for await (const chunk of generator) {
-                if (chunk.type === 'content' && chunk.text) {
-                  send('chunk', { text: chunk.text })
-                }
-                // reasoning + tool chunks are dropped for the slim panel —
-                // the user is in a terminal, they want answers, not a
-                // play-by-play of tool decisions.
+              const upstream = await fetch(
+                `${provider.baseUrl}/chat/completions`,
+                {
+                  method: 'POST',
+                  headers: {
+                    Authorization: `Bearer ${provider.apiKey}`,
+                    'Content-Type': 'application/json',
+                  },
+                  body: JSON.stringify({
+                    model: provider.model,
+                    messages: finalMessages,
+                    stream: true,
+                  }),
+                },
+              )
+              if (!upstream.ok || !upstream.body) {
+                const text = await upstream.text().catch(() => '')
+                send('error', {
+                  message: `provider ${upstream.status}: ${text.slice(0, 200)}`,
+                })
+                send('done', {})
+                controller.close()
+                return
               }
+
+              const reader = upstream.body.getReader()
+              const decoder = new TextDecoder()
+              let buffer = ''
+              // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- runtime safety
+              while (true) {
+                const { done, value } = await reader.read()
+                if (done) break
+                buffer += decoder.decode(value, { stream: true })
+                let nlIdx = buffer.indexOf('\n')
+                while (nlIdx !== -1) {
+                  const line = buffer.slice(0, nlIdx).trim()
+                  buffer = buffer.slice(nlIdx + 1)
+                  nlIdx = buffer.indexOf('\n')
+                  if (!line.startsWith('data:')) continue
+                  const payload = line.slice(5).trim()
+                  if (!payload || payload === '[DONE]') continue
+                  try {
+                    const parsed = JSON.parse(payload) as {
+                      choices?: Array<{
+                        delta?: { content?: string | null }
+                      }>
+                    }
+                    const content = parsed.choices?.[0]?.delta?.content
+                    if (typeof content === 'string' && content) {
+                      const visible = stripper.push(content)
+                      if (visible) send('chunk', { text: visible })
+                    }
+                  } catch {
+                    /* ignore malformed line */
+                  }
+                }
+              }
+              const tail = stripper.flush()
+              if (tail) send('chunk', { text: tail })
               send('done', {})
             } catch (err) {
               const message =

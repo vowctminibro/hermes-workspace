@@ -385,12 +385,18 @@ export function WorkspaceShell({ children }: WorkspaceShellProps) {
             </div>
           </main>
 
-          {/* Chat panel — visible on non-chat routes */}
-          {!isOnChatRoute && !isMobile && <ChatPanel />}
+          {/* Chat panel — visible on non-chat routes. Hidden on /terminal
+              because the terminal route ships its own embedded companion
+              panel; keeping the floating overlay caused two chat surfaces
+              to fight for the same screen real estate. */}
+          {!isOnChatRoute && !isOnTerminalRoute && !isMobile && <ChatPanel />}
         </div>
 
-        {/* Floating chat toggle — visible on non-chat routes */}
-        {!isOnChatRoute && !isMobile && <ChatPanelToggle />}
+        {/* Floating chat toggle — visible on non-chat routes. Same reason
+            as ChatPanel above for skipping it on the terminal route. */}
+        {!isOnChatRoute && !isOnTerminalRoute && !isMobile && (
+          <ChatPanelToggle />
+        )}
 
         {showDesktopSidebarBackdrop ? (
           <button

@@ -1417,3 +1417,18 @@ code {
       border-radius 0.3s ease;
   }
 }
+
+.terminal-bell-flash {
+  animation: terminal-bell-flash 90ms ease-out;
+}
+@keyframes terminal-bell-flash {
+  0% {
+    background-color: rgba(255, 255, 255, 0);
+  }
+  50% {
+    background-color: rgba(255, 255, 255, 0.16);
+  }
+  100% {
+    background-color: rgba(255, 255, 255, 0);
+  }
+}

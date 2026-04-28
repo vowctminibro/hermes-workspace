@@ -8,8 +8,10 @@ import {
   Cancel01Icon,
   ComputerTerminal01Icon,
   Copy01Icon,
+  Settings01Icon,
   SidebarLeft01Icon,
 } from '@hugeicons/core-free-icons'
+import { Popover } from '@base-ui/react/popover'
 import type { FitAddon } from 'xterm-addon-fit'
 import type * as FitAddonModule from 'xterm-addon-fit'
 import type { ITerminalAddon, Terminal } from 'xterm'
@@ -18,11 +20,19 @@ import type * as WebLinksAddonModule from 'xterm-addon-web-links'
 import type * as WebglAddonModule from 'xterm-addon-webgl'
 import type * as CanvasAddonModule from 'xterm-addon-canvas'
 import type { DebugAnalysis } from '@/components/terminal/debug-panel'
-import type { TerminalTab } from '@/stores/terminal-panel-store'
+import type {
+  TerminalCursorStyle,
+  TerminalTab,
+} from '@/stores/terminal-panel-store'
 import { DebugPanel } from '@/components/terminal/debug-panel'
 import { Button } from '@/components/ui/button'
+import { Switch } from '@/components/ui/switch'
 import { cn } from '@/lib/utils'
-import { useTerminalPanelStore } from '@/stores/terminal-panel-store'
+import {
+  MAX_TERMINAL_FONT_SIZE,
+  MIN_TERMINAL_FONT_SIZE,
+  useTerminalPanelStore,
+} from '@/stores/terminal-panel-store'
 
 // Dynamic imports to avoid SSR crash (xterm uses `self` which doesn't exist on server).
 // Loader is idempotent — concurrent callers share the same in-flight promise.
@@ -129,6 +139,117 @@ function toDebugAnalysis(value: unknown): DebugAnalysis | null {
     suggestedCommands,
     ...(docsLink ? { docsLink } : {}),
   }
+}
+
+function TerminalSettingsPopover() {
+  const cursorStyle = useTerminalPanelStore((state) => state.cursorStyle)
+  const setCursorStyle = useTerminalPanelStore((state) => state.setCursorStyle)
+  const audioBell = useTerminalPanelStore((state) => state.audioBell)
+  const setAudioBell = useTerminalPanelStore((state) => state.setAudioBell)
+  const fontSize = useTerminalPanelStore((state) => state.fontSize)
+  const setFontSize = useTerminalPanelStore((state) => state.setFontSize)
+
+  const cursorOptions: Array<{ value: TerminalCursorStyle; label: string }> = [
+    { value: 'block', label: 'Block' },
+    { value: 'bar', label: 'Bar' },
+    { value: 'underline', label: 'Underline' },
+  ]
+
+  return (
+    <Popover.Root>
+      <Popover.Trigger
+        render={
+          <Button
+            size="icon-sm"
+            variant="ghost"
+            aria-label="Terminal settings"
+            title="Terminal settings"
+          />
+        }
+      >
+        <HugeiconsIcon icon={Settings01Icon} size={20} strokeWidth={1.5} />
+      </Popover.Trigger>
+      <Popover.Portal>
+        <Popover.Positioner side="bottom" align="end" sideOffset={6}>
+          <Popover.Popup
+            className="z-[9999] w-64 rounded-lg p-3 text-sm shadow-lg"
+            style={{
+              background: 'var(--theme-card)',
+              color: 'var(--theme-text)',
+              border: '1px solid var(--theme-border)',
+              boxShadow: '0 8px 32px rgba(0,0,0,0.3)',
+            }}
+          >
+            <div className="flex flex-col gap-3">
+              <div className="flex flex-col gap-1.5">
+                <span className="text-xs font-medium opacity-70">
+                  Cursor style
+                </span>
+                <div
+                  role="radiogroup"
+                  aria-label="Cursor style"
+                  className="flex gap-1"
+                >
+                  {cursorOptions.map(function renderOption(option) {
+                    const selected = cursorStyle === option.value
+                    return (
+                      <button
+                        key={option.value}
+                        type="button"
+                        role="radio"
+                        aria-checked={selected}
+                        onClick={function onSelect() {
+                          setCursorStyle(option.value)
+                        }}
+                        className={cn(
+                          'flex-1 rounded-md border px-2 py-1 text-xs',
+                          selected
+                            ? 'border-primary-700 bg-primary-700 text-white'
+                            : 'border-primary-300 hover:bg-primary-100 dark:border-neutral-600 dark:hover:bg-neutral-700',
+                        )}
+                      >
+                        {option.label}
+                      </button>
+                    )
+                  })}
+                </div>
+              </div>
+
+              <label className="flex items-center justify-between gap-2">
+                <span className="text-xs font-medium opacity-70">
+                  Audio bell
+                </span>
+                <Switch
+                  checked={audioBell}
+                  onCheckedChange={function onToggleBell(next) {
+                    setAudioBell(next)
+                  }}
+                />
+              </label>
+
+              <label className="flex items-center justify-between gap-2">
+                <span className="text-xs font-medium opacity-70">
+                  Font size
+                </span>
+                <input
+                  type="number"
+                  min={MIN_TERMINAL_FONT_SIZE}
+                  max={MAX_TERMINAL_FONT_SIZE}
+                  step={1}
+                  value={fontSize}
+                  onChange={function onChangeSize(event) {
+                    const next = Number(event.target.value)
+                    if (Number.isFinite(next)) setFontSize(next)
+                  }}
+                  className="w-16 rounded-md border border-primary-300 bg-transparent px-2 py-1 text-right text-xs tabular-nums dark:border-neutral-600"
+                />
+              </label>
+            </div>
+          </Popover.Popup>
+        </Popover.Positioner>
+      </Popover.Portal>
+    </Popover.Root>
+  )
 }
 
 export function TerminalWorkspace({
@@ -619,11 +740,14 @@ export function TerminalWorkspace({
       }
 
       const isMobile = window.matchMedia('(max-width: 767px)').matches
+      const storeSnapshot = useTerminalPanelStore.getState()
       const terminal = new TerminalCtor({
         cursorBlink: true,
-        fontSize: isMobile ? 11 : 13,
+        cursorStyle: storeSnapshot.cursorStyle,
+        fontSize: isMobile ? 11 : storeSnapshot.fontSize,
         fontFamily: 'JetBrains Mono, Menlo, Monaco, Consolas, monospace',
         scrollback: TERMINAL_SCROLLBACK,
+        // xterm v5 has no internal bell — onBell below handles it.
         // Turn off smooth scroll animations — they stack with rapid writes
         // and can produce visual trails on heavy output.
         smoothScrollDuration: 0,
@@ -699,6 +823,41 @@ export function TerminalWorkspace({
 
       terminal.onData(function onData(data) {
         void sendInput(tab.id, data)
+      })
+
+      // Bell — flash the terminal container and optionally beep. Audio is
+      // synthesised on-the-fly to avoid bundling an asset; lazy-create the
+      // AudioContext per-bell because Safari/iOS suspend long-lived contexts.
+      terminal.onBell(function onBell() {
+        try {
+          container.classList.add('terminal-bell-flash')
+          window.setTimeout(function clearBellFlash() {
+            container.classList.remove('terminal-bell-flash')
+          }, 90)
+        } catch {
+          /* container detached — ignore */
+        }
+        if (!useTerminalPanelStore.getState().audioBell) return
+        try {
+          const Ctx =
+            window.AudioContext ??
+            (window as Window & { webkitAudioContext?: typeof AudioContext })
+              .webkitAudioContext
+          if (!Ctx) return
+          const ctx = new Ctx()
+          const osc = ctx.createOscillator()
+          const gain = ctx.createGain()
+          osc.frequency.value = 880
+          gain.gain.value = 0.06
+          osc.connect(gain).connect(ctx.destination)
+          osc.start()
+          osc.stop(ctx.currentTime + 0.08)
+          window.setTimeout(function closeAudioCtx() {
+            void ctx.close()
+          }, 250)
+        } catch {
+          /* audio failed (autoplay policy, etc) — ignore */
+        }
       })
 
       // Per-container ResizeObserver catches layout shifts that don't fire
@@ -789,6 +948,40 @@ export function TerminalWorkspace({
       }
     },
     [ensureTerminalForTab, tabs],
+  )
+
+  // Apply cursor-style + font-size preferences to every live terminal as
+  // the user toggles them in the settings popover. Re-fit after font-size
+  // changes since glyph metrics shift and column count is derived from them.
+  useEffect(
+    function applyCursorStyle() {
+      return useTerminalPanelStore.subscribe(function onChange(state, prev) {
+        if (state.cursorStyle === prev.cursorStyle) return
+        for (const term of terminalMapRef.current.values()) {
+          term.options.cursorStyle = state.cursorStyle
+        }
+      })
+    },
+    [],
+  )
+
+  useEffect(
+    function applyFontSize() {
+      return useTerminalPanelStore.subscribe(function onChange(state, prev) {
+        if (state.fontSize === prev.fontSize) return
+        for (const [tabId, term] of terminalMapRef.current) {
+          term.options.fontSize = state.fontSize
+          const fitNow = fitMapRef.current.get(tabId)
+          try {
+            fitNow?.fit()
+          } catch {
+            /* ignore */
+          }
+          void resizeSession(tabId, term)
+        }
+      })
+    },
+    [resizeSession],
   )
 
   useEffect(
@@ -941,11 +1134,17 @@ export function TerminalWorkspace({
                 )}
               >
                 <span
+                  aria-label={`connection: ${tab.connectionState}`}
+                  title={tab.connectionState}
                   className={cn(
                     'size-2 rounded-full',
-                    isActive || tab.status === 'active'
+                    tab.connectionState === 'connected'
                       ? 'bg-emerald-400'
-                      : 'bg-primary-500',
+                      : tab.connectionState === 'reconnecting'
+                        ? 'animate-pulse bg-amber-400'
+                        : tab.connectionState === 'connecting'
+                          ? 'animate-pulse bg-sky-400'
+                          : 'bg-rose-500',
                   )}
                 />
                 <HugeiconsIcon
@@ -957,6 +1156,25 @@ export function TerminalWorkspace({
                 <span className="truncate text-left tabular-nums">
                   {tab.title}
                 </span>
+                {tab.connectionState === 'disconnected' ? (
+                  <span
+                    role="button"
+                    tabIndex={0}
+                    onClick={function onReconnect(event) {
+                      event.stopPropagation()
+                      void connectTab(tab)
+                    }}
+                    onKeyDown={function onReconnectKeyboard(event) {
+                      if (event.key === 'Enter' || event.key === ' ') {
+                        event.preventDefault()
+                        void connectTab(tab)
+                      }
+                    }}
+                    className="rounded px-1 text-[11px] text-rose-400 underline decoration-dotted hover:text-rose-300"
+                  >
+                    reconnect
+                  </span>
+                ) : null}
                 {tabs.length > 1 ? (
                   <span
                     role="button"
@@ -992,6 +1210,7 @@ export function TerminalWorkspace({
         </div>
 
         <div className="flex items-center gap-0.5">
+          <TerminalSettingsPopover />
           {/* Debug — AI analyzes terminal output to suggest fixes */}
           <Button
             size="icon-sm"

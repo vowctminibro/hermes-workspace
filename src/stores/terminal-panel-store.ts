@@ -11,6 +11,8 @@ export type TerminalConnectionState =
   | 'reconnecting'
   | 'disconnected'
 
+export type TerminalCursorStyle = 'block' | 'bar' | 'underline'
+
 export type TerminalTab = {
   id: string
   title: string
@@ -27,6 +29,9 @@ type TerminalPanelState = {
   tabs: Array<TerminalTab>
   activeTabId: string
   terminalCounter: number
+  audioBell: boolean
+  cursorStyle: TerminalCursorStyle
+  fontSize: number
   setPanelOpen: (isOpen: boolean) => void
   togglePanel: () => void
   setPanelHeight: (height: number) => void
@@ -42,7 +47,14 @@ type TerminalPanelState = {
     state: TerminalConnectionState,
   ) => void
   setTabLastCwd: (tabId: string, cwd: string) => void
+  setAudioBell: (enabled: boolean) => void
+  setCursorStyle: (style: TerminalCursorStyle) => void
+  setFontSize: (size: number) => void
 }
+
+const DEFAULT_TERMINAL_FONT_SIZE = 13
+const MIN_TERMINAL_FONT_SIZE = 10
+const MAX_TERMINAL_FONT_SIZE = 24
 
 function createDefaultTab(counter: number, cwd = '~'): TerminalTab {
   return {
@@ -64,6 +76,9 @@ export const useTerminalPanelStore = create<TerminalPanelState>()(
       tabs: [createDefaultTab(1)],
       activeTabId: '',
       terminalCounter: 1,
+      audioBell: false,
+      cursorStyle: 'block',
+      fontSize: DEFAULT_TERMINAL_FONT_SIZE,
       setPanelOpen: function setPanelOpen(isOpen: boolean) {
         set({ isPanelOpen: isOpen })
       },
@@ -168,6 +183,19 @@ export const useTerminalPanelStore = create<TerminalPanelState>()(
           ),
         }))
       },
+      setAudioBell: function setAudioBell(enabled: boolean) {
+        set({ audioBell: enabled })
+      },
+      setCursorStyle: function setCursorStyle(style: TerminalCursorStyle) {
+        set({ cursorStyle: style })
+      },
+      setFontSize: function setFontSize(size: number) {
+        const clamped = Math.max(
+          MIN_TERMINAL_FONT_SIZE,
+          Math.min(MAX_TERMINAL_FONT_SIZE, Math.round(size)),
+        )
+        set({ fontSize: clamped })
+      },
     }),
     {
       name: 'terminal-panel-state',
@@ -180,6 +208,9 @@ export const useTerminalPanelStore = create<TerminalPanelState>()(
           tabs: state.tabs.map(({ connectionState: _drop, ...rest }) => rest),
           activeTabId: state.activeTabId,
           terminalCounter: state.terminalCounter,
+          audioBell: state.audioBell,
+          cursorStyle: state.cursorStyle,
+          fontSize: state.fontSize,
         }
       },
       onRehydrateStorage: function onRehydrateStorage() {
@@ -211,4 +242,10 @@ export const useTerminalPanelStore = create<TerminalPanelState>()(
   ),
 )
 
-export { DEFAULT_PANEL_HEIGHT, MIN_PANEL_HEIGHT }
+export {
+  DEFAULT_PANEL_HEIGHT,
+  MIN_PANEL_HEIGHT,
+  DEFAULT_TERMINAL_FONT_SIZE,
+  MIN_TERMINAL_FONT_SIZE,
+  MAX_TERMINAL_FONT_SIZE,
+}

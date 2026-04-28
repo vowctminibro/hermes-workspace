@@ -515,6 +515,13 @@ export function TerminalWorkspace({
       // tab. Queue accumulates across attempts; xterm gets the next chunk only
       // after it signals the previous one parsed. Prevents UI freeze on big
       // TUI redraws and never slices mid-ANSI escape.
+      //
+      // Soft cap (~4MB) protects against runaway memory if xterm parsing
+      // falls far behind a flooding source (e.g. accidental `cat /dev/urandom`).
+      // On overflow we reset the screen and write only the most recent ~512KB —
+      // most TUIs refresh fully on the next paint anyway.
+      const WRITE_QUEUE_SOFT_CAP = 4 * 1024 * 1024
+      const WRITE_QUEUE_TAIL_SIZE = 512 * 1024
       let writeQueue = ''
       let writing = false
       let writerClosed = false
@@ -531,6 +538,14 @@ export function TerminalWorkspace({
       }
       function queueWrite(data: string) {
         writeQueue += data
+        if (writeQueue.length > WRITE_QUEUE_SOFT_CAP) {
+          // \x1bc full reset; surrounding text gets garbage-collected with
+          // the next paint. This may slice mid-ANSI but xterm tolerates
+          // unknown escapes silently — cosmetic only.
+          writeQueue =
+            '\x1bc[terminal: output truncated]\r\n' +
+            writeQueue.slice(writeQueue.length - WRITE_QUEUE_TAIL_SIZE)
+        }
         pumpWrites()
       }
 
@@ -539,7 +554,9 @@ export function TerminalWorkspace({
         | { kind: 'aborted' } // close path cancelled the reader
         | { kind: 'transport-error' } // fetch failed or read errored mid-stream
 
-      async function attemptStream(): Promise<AttemptOutcome> {
+      async function attemptStream(
+        counter: { value: number },
+      ): Promise<AttemptOutcome> {
         // Reattach to the prior PTY if we have one persisted. Server falls
         // back to creating a new session if the id is unknown (e.g. server
         // restarted hard enough to also lose the tmux server).
@@ -640,6 +657,9 @@ export function TerminalWorkspace({
               if (typeof payload.data === 'string') {
                 if (!sawData) {
                   sawData = true
+                  // Healthy stream — reset the retry budget so a fresh
+                  // drop later in the session gets the full backoff window.
+                  counter.value = 0
                   setTabConnectionState(tab.id, 'connected')
                 }
                 queueWrite(payload.data)
@@ -674,17 +694,21 @@ export function TerminalWorkspace({
       }
 
       const RECONNECT_DELAYS_MS = [250, 500, 1000, 2000, 4000]
-      let attempt = 0
+      // Hoist into a counter object so attemptStream can reset it on a
+      // successful 'connected' transition — otherwise repeated drops over
+      // a session cumulatively exhaust the budget and the user has to
+      // click "reconnect" even though each individual drop recovered fast.
+      const attemptCounter = { value: 0 }
       try {
         // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- driver loop
         while (true) {
-          const result = await attemptStream()
+          const result = await attemptStream(attemptCounter)
           if (result.kind === 'completed' || result.kind === 'aborted') {
             setTabConnectionState(tab.id, 'disconnected')
             return
           }
           // transport-error
-          if (attempt >= RECONNECT_DELAYS_MS.length) {
+          if (attemptCounter.value >= RECONNECT_DELAYS_MS.length) {
             activeTerminal.writeln(
               '\r\n[terminal] reconnect attempts exhausted — click "reconnect" to retry\r\n',
             )
@@ -693,15 +717,13 @@ export function TerminalWorkspace({
           }
           setTabConnectionState(tab.id, 'reconnecting')
           await new Promise((r) =>
-            setTimeout(r, RECONNECT_DELAYS_MS[attempt]),
+            setTimeout(r, RECONNECT_DELAYS_MS[attemptCounter.value]),
           )
           if (abortedTabsRef.current.has(tab.id)) {
             setTabConnectionState(tab.id, 'disconnected')
             return
           }
-          attempt++
-          // Reset sawData via fresh closure inside attemptStream — it'll
-          // flip back to 'connected' on the next data event.
+          attemptCounter.value++
         }
       } finally {
         // Drain any remaining queued writes, then stop the writer.
@@ -942,13 +964,19 @@ export function TerminalWorkspace({
     [activeTabId, createTab, setActiveTab, tabs],
   )
 
+  // Lazy-mount: only the active tab gets an xterm + SSE connection on first
+  // render. Inactive tabs' tmux sessions stay alive on the server (independent
+  // of the workspace process tree); when the user clicks one, this effect
+  // fires for the new active tab and the bridge reattaches via sessionId.
+  // Eager-mounting all tabs concurrently was the dominant cause of "the page
+  // freezes for a few seconds on load" — every tab triggered a 256KB
+  // server-side replay simultaneously.
   useEffect(
-    function initializeVisibleTabs() {
-      for (const tab of tabs) {
-        ensureTerminalForTab(tab)
-      }
+    function initializeActiveTab() {
+      if (!activeTab) return
+      ensureTerminalForTab(activeTab)
     },
-    [ensureTerminalForTab, tabs],
+    [activeTab, ensureTerminalForTab],
   )
 
   // Apply cursor-style + font-size preferences to every live terminal as
@@ -1083,6 +1111,14 @@ export function TerminalWorkspace({
 
   useEffect(function disposeOnUnmount() {
     return function cleanup() {
+      // Tell every in-flight runWithReconnect driver to bail out at the
+      // next abort check (post-fetch, post-read, or post-backoff sleep).
+      // Without this, drivers parked in a backoff timeout keep cycling
+      // after the component is gone — they'd happily start a fresh fetch
+      // against the workspace server with no listener attached.
+      for (const tabId of connectedRef.current) {
+        abortedTabsRef.current.add(tabId)
+      }
       for (const reader of readerMapRef.current.values()) {
         void reader.cancel().catch(function ignore() {
           return undefined
@@ -1313,7 +1349,11 @@ export function TerminalWorkspace({
                 ref={function assignContainer(node) {
                   if (node) {
                     containerMapRef.current.set(tab.id, node)
-                    ensureTerminalForTab(tab)
+                    // Mount xterm only when this tab is the active one.
+                    // Inactive tabs are pre-rendered but stay un-attached
+                    // until the user switches to them. The activeTab
+                    // useEffect above also covers the switch path.
+                    if (isActive) ensureTerminalForTab(tab)
                     return
                   }
                   containerMapRef.current.delete(tab.id)

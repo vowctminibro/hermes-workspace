@@ -1,14 +1,60 @@
 #!/usr/bin/env python3
 """
 PTY helper for Hermes Workspace terminal.
-Spawns a shell in a real PTY and bridges stdin/stdout.
+
+Spawns a tmux client in a real PTY so the shell process is owned by the
+tmux server (independent of the workspace process tree). When the workspace
+server dies, tmux keeps running and we can reattach.
+
+  stdin  : data to write to the PTY (keystrokes)
+  stdout : data read from the PTY (screen output)
+  fd 3   : optional control channel. One command per line:
+             RESIZE <cols> <rows>
+             QUIT
+
 Usage: python3 pty-helper.py [shell] [cwd] [cols] [rows]
+
+Required env:
+  HERMES_TMUX_SESSION  e.g. hermes-tab-<uuid>
+
+Optional env:
+  HERMES_TMUX_BIN      path to tmux binary
+  HERMES_TMUX_CONF     path to workspace tmux config
+  HERMES_TMUX_LABEL    server label (default: hermes)
 """
 import sys, os, pty, select, signal, struct, fcntl, termios
+
 
 def set_winsize(fd, rows, cols):
     s = struct.pack('HHHH', rows, cols, 0, 0)
     fcntl.ioctl(fd, termios.TIOCSWINSZ, s)
+
+
+def resolve_tmux_bin():
+    candidates = [
+        os.environ.get('HERMES_TMUX_BIN'),
+        '/opt/homebrew/bin/tmux',
+        '/usr/local/bin/tmux',
+        '/usr/bin/tmux',
+    ]
+    for c in candidates:
+        if c and os.path.exists(c):
+            return c
+    raise FileNotFoundError('tmux not found; run scripts/install-tmux.sh')
+
+
+def resolve_tmux_conf():
+    explicit = os.environ.get('HERMES_TMUX_CONF')
+    if explicit and os.path.exists(explicit):
+        return explicit
+    here = os.path.dirname(os.path.abspath(__file__))
+    candidate = os.path.normpath(
+        os.path.join(here, '..', '..', 'scripts', 'tmux.workspace.conf')
+    )
+    if os.path.exists(candidate):
+        return candidate
+    raise FileNotFoundError(f'workspace tmux conf not found at {candidate}')
+
 
 def main():
     default_shell = '/bin/zsh' if sys.platform == 'darwin' else '/bin/bash'
@@ -20,17 +66,23 @@ def main():
     if cwd.startswith('~'):
         cwd = os.path.expanduser(cwd)
 
-    # Create PTY
+    session_name = os.environ.get('HERMES_TMUX_SESSION')
+    if not session_name:
+        sys.stderr.write('FATAL: HERMES_TMUX_SESSION not set\n')
+        sys.exit(2)
+
+    tmux_bin = resolve_tmux_bin()
+    tmux_conf = resolve_tmux_conf()
+    tmux_label = os.environ.get('HERMES_TMUX_LABEL', 'hermes')
+
     master_fd, slave_fd = pty.openpty()
     set_winsize(master_fd, rows, cols)
 
     pid = os.fork()
     if pid == 0:
-        # Child: become session leader, set controlling terminal
         os.setsid()
         os.close(master_fd)
 
-        # Set slave as controlling terminal
         fcntl.ioctl(slave_fd, termios.TIOCSCTTY, 0)
 
         os.dup2(slave_fd, 0)
@@ -42,36 +94,64 @@ def main():
         os.chdir(cwd)
         os.environ['TERM'] = 'xterm-256color'
         os.environ['COLORTERM'] = 'truecolor'
-        os.execvp(shell, [shell, '-i'])
+
+        # Attach-or-create the named tmux session, running shell -i inside.
+        # `-A` makes new-session idempotent. `-x/-y` size the new window
+        # on first create; ignored on attach (size is renegotiated via
+        # SIGWINCH on the PTY).
+        argv = [
+            tmux_bin,
+            '-L', tmux_label,
+            '-f', tmux_conf,
+            'new-session',
+            '-A',
+            '-s', session_name,
+            '-x', str(cols),
+            '-y', str(rows),
+            shell, '-i',
+        ]
+        os.execvp(argv[0], argv)
     else:
-        # Parent: bridge stdin <-> master_fd <-> stdout
         os.close(slave_fd)
 
-        # Make stdin non-blocking
         import io
         stdin_fd = sys.stdin.fileno()
         stdout_fd = sys.stdout.fileno()
 
-        # Set stdout to binary/unbuffered
         sys.stdout = io.TextIOWrapper(sys.stdout.buffer, write_through=True)
 
-        # Handle resize signal
-        def handle_winch(signum, frame):
-            # Read new size from environment (set by parent process)
-            try:
-                new_cols = int(os.environ.get('COLUMNS', cols))
-                new_rows = int(os.environ.get('LINES', rows))
-                set_winsize(master_fd, new_rows, new_cols)
-                os.kill(pid, signal.SIGWINCH)
-            except:
-                pass
+        ctrl_fd = 3
+        try:
+            os.fstat(ctrl_fd)
+        except OSError:
+            ctrl_fd = None
+        ctrl_buf = b''
 
-        signal.signal(signal.SIGWINCH, handle_winch)
+        def apply_ctrl_line(line):
+            parts = line.strip().split()
+            if not parts:
+                return
+            if parts[0] == 'RESIZE' and len(parts) == 3:
+                try:
+                    new_cols = int(parts[1])
+                    new_rows = int(parts[2])
+                    set_winsize(master_fd, new_rows, new_cols)
+                    os.kill(pid, signal.SIGWINCH)
+                except Exception:
+                    pass
+            elif parts[0] == 'QUIT':
+                try:
+                    os.kill(pid, signal.SIGTERM)
+                except Exception:
+                    pass
 
         try:
             while True:
-                rlist, _, _ = select.select([master_fd, stdin_fd], [], [], 1.0)
-                
+                watch = [master_fd, stdin_fd]
+                if ctrl_fd is not None:
+                    watch.append(ctrl_fd)
+                rlist, _, _ = select.select(watch, [], [], 1.0)
+
                 if master_fd in rlist:
                     try:
                         data = os.read(master_fd, 65536)
@@ -89,6 +169,20 @@ def main():
                     if not data:
                         break
                     os.write(master_fd, data)
+
+                if ctrl_fd is not None and ctrl_fd in rlist:
+                    try:
+                        chunk = os.read(ctrl_fd, 4096)
+                    except OSError:
+                        ctrl_fd = None
+                        chunk = b''
+                    if chunk == b'' and ctrl_fd is not None:
+                        ctrl_fd = None
+                    else:
+                        ctrl_buf += chunk
+                        while b'\n' in ctrl_buf:
+                            line, ctrl_buf = ctrl_buf.split(b'\n', 1)
+                            apply_ctrl_line(line.decode(errors='ignore'))
         except (IOError, OSError):
             pass
         finally:
@@ -96,8 +190,9 @@ def main():
             try:
                 os.kill(pid, signal.SIGTERM)
                 os.waitpid(pid, 0)
-            except:
+            except Exception:
                 pass
+
 
 if __name__ == '__main__':
     main()

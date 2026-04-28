@@ -496,6 +496,17 @@ const config = defineConfig(({ mode, command }) => {
       tanstackStart(),
       viteReact(),
       {
+        name: 'hermes-workspace-bootstrap',
+        async configureServer() {
+          // Lazy-import so a syntax error here can never block plugin
+          // resolution for the rest of the dev server.
+          const { ensureWorkspaceBootstrap } = await import(
+            './src/server/workspace-bootstrap'
+          )
+          ensureWorkspaceBootstrap()
+        },
+      },
+      {
         name: 'workspace-daemon',
         buildStart() {
           if (command !== 'serve') return

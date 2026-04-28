@@ -259,10 +259,21 @@ function tmuxSessions(): Array<{
 
 type CronJob = {
   name?: string
-  schedule?: string
+  // hermes-agent stores schedule as an object: {kind: 'cron', expr: '30 8 * * *', display: '...'}
+  // — older code paths may also send a bare string.
+  schedule?: string | { kind?: string; expr?: string; display?: string }
   expression?: string
+  schedule_display?: string
   description?: string
-  next?: string
+  next_run_at?: string
+  enabled?: boolean
+  paused_at?: string | null
+}
+
+function readScheduleString(s: CronJob['schedule']): string {
+  if (typeof s === 'string') return s
+  if (s && typeof s === 'object') return s.display || s.expr || ''
+  return ''
 }
 
 function cronUpcoming(): Array<{
@@ -277,10 +288,12 @@ function cronUpcoming(): Array<{
     const data = JSON.parse(raw) as { jobs?: Array<CronJob> } | Array<CronJob>
     const jobs = Array.isArray(data) ? data : (data.jobs ?? [])
     return jobs
+      .filter((j) => j.enabled !== false && !j.paused_at)
       .map((j) => ({
         name: j.name ?? j.description ?? 'Unnamed job',
-        expression: j.expression ?? j.schedule ?? '',
-        nextHint: j.next,
+        expression:
+          j.expression ?? j.schedule_display ?? readScheduleString(j.schedule),
+        nextHint: j.next_run_at,
       }))
       .filter((j) => j.expression)
       .slice(0, 5)

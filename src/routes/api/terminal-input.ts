@@ -23,7 +23,8 @@ export const Route = createFileRoute('/api/terminal-input')({
         if (csrfCheck) return csrfCheck
 
         const ip = getClientIp(request)
-        if (!rateLimit(`terminal:${ip}`, 10, 60_000)) {
+        // Terminal input fires one POST per keystroke; allow fast typing.
+        if (!rateLimit(`terminal-input:${ip}`, 2000, 60_000)) {
           return rateLimitResponse()
         }
 

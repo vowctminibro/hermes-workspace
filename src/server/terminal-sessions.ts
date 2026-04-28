@@ -1,6 +1,15 @@
 /**
- * Terminal sessions using Python PTY helper.
- * Gives us real PTY (echo, colors, resize) without node-pty native addon.
+ * Terminal sessions backed by tmux for persistence.
+ *
+ * Each session has a UUID (`session.id`) that maps 1:1 to a named tmux
+ * session `hermes-tab-<id>` running on the workspace's named tmux server
+ * `hermes`. The tmux server is independent of the workspace process tree,
+ * so PTYs survive workspace restarts.
+ *
+ * The in-memory Map of TerminalSession bridges (one pty-helper child per
+ * session) is pinned to globalThis so vite SSR module reloads don't wipe
+ * it. Even if it were wiped, reattach falls back to spawning a fresh
+ * pty-helper which `tmux new-session -A`'s onto the existing session.
  */
 import { randomUUID } from 'node:crypto'
 import { spawn } from 'node:child_process'
@@ -9,39 +18,64 @@ import { fileURLToPath } from 'node:url'
 import { homedir } from 'node:os'
 import EventEmitter from 'node:events'
 import type { ChildProcess } from 'node:child_process'
+import {
+  TMUX_SERVER_LABEL,
+  killSession as tmuxKillSession,
+  resolveWorkspaceConfPath,
+  tmuxSessionForTab,
+} from './tmux-helper'
 
 export type TerminalSessionEvent = {
   event: string
   payload: unknown
 }
 
+export type TerminalAttachHandler = (evt: TerminalSessionEvent) => void
+
 export type TerminalSession = {
   id: string
   createdAt: number
-  emitter: EventEmitter
   sendInput: (data: string) => void
   resize: (cols: number, rows: number) => void
   close: () => void
+  attach: (handler: TerminalAttachHandler) => () => void
+  isClosed: () => boolean
 }
 
-const sessions = new Map<string, TerminalSession>()
+const REPLAY_CAP_BYTES = 256 * 1024
 
-// Resolve path to pty-helper.py relative to this file
 const __dirname_resolved =
   typeof __dirname !== 'undefined'
     ? __dirname
     : dirname(fileURLToPath(import.meta.url))
 const PTY_HELPER = resolve(__dirname_resolved, 'pty-helper.py')
 
-export function createTerminalSession(params: {
-  command?: Array<string>
+// --- globalThis pinning ----------------------------------------------------
+//
+// Vite's SSR pipeline reloads server modules on file change. Module-level
+// state would die with the reload. Pin the Map to globalThis so all module
+// versions share the same store and existing TerminalSession objects keep
+// working across reloads.
+type Globals = typeof globalThis & {
+  __hermes_terminal_sessions__?: Map<string, TerminalSession>
+}
+const g = globalThis as Globals
+if (!g.__hermes_terminal_sessions__) {
+  g.__hermes_terminal_sessions__ = new Map()
+}
+const sessions: Map<string, TerminalSession> = g.__hermes_terminal_sessions__
+
+// --- internal session creation --------------------------------------------
+
+function createBridge(params: {
+  sessionId: string
   cwd?: string
-  env?: Record<string, string>
   cols?: number
   rows?: number
 }): TerminalSession {
   const emitter = new EventEmitter()
-  const sessionId = randomUUID()
+  emitter.setMaxListeners(64)
+  const sessionId = params.sessionId
 
   const home = process.env.HOME ?? homedir() ?? '/tmp'
   const defaultShell =
@@ -50,104 +84,85 @@ export function createTerminalSession(params: {
       : process.platform === 'darwin'
         ? '/bin/zsh'
         : '/bin/bash'
-  const shell = params.command?.[0] ?? process.env.SHELL ?? defaultShell
+  const shell = process.env.SHELL ?? defaultShell
   let cwd = params.cwd ?? home
-  if (cwd.startsWith('~')) {
-    cwd = cwd.replace('~', home)
-  }
+  if (cwd.startsWith('~')) cwd = cwd.replace('~', home)
 
   const cols = params.cols ?? 80
   const rows = params.rows ?? 24
 
-  // Buffer early output before any listener registers
-  const earlyBuffer: Array<TerminalSessionEvent> = []
-  let hasListeners = false
-
-  emitter.on('newListener', (eventName) => {
-    if (eventName === 'event' && !hasListeners) {
-      hasListeners = true
-      process.nextTick(() => {
-        for (const evt of earlyBuffer) {
-          emitter.emit('event', evt)
-        }
-        earlyBuffer.length = 0
-      })
-    }
-  })
-
-  const pushEvent = (evt: TerminalSessionEvent) => {
-    if (hasListeners) {
-      emitter.emit('event', evt)
-    } else {
-      earlyBuffer.push(evt)
+  let replay = ''
+  const appendReplay = (chunk: string) => {
+    replay += chunk
+    if (replay.length > REPLAY_CAP_BYTES) {
+      replay = replay.slice(replay.length - REPLAY_CAP_BYTES)
     }
   }
 
-  // Spawn Python PTY helper
+  let closed = false
+
+  const tmuxName = tmuxSessionForTab(sessionId)
   const proc: ChildProcess = spawn(
     'python3',
     [PTY_HELPER, shell, cwd, String(cols), String(rows)],
     {
       env: {
         ...process.env,
-        ...params.env,
         TERM: 'xterm-256color',
         COLORTERM: 'truecolor',
         COLUMNS: String(cols),
         LINES: String(rows),
+        HERMES_TMUX_SESSION: tmuxName,
+        HERMES_TMUX_LABEL: TMUX_SERVER_LABEL,
+        HERMES_TMUX_CONF: resolveWorkspaceConfPath(),
       } as Record<string, string>,
-      stdio: ['pipe', 'pipe', 'pipe'],
+      stdio: ['pipe', 'pipe', 'pipe', 'pipe'],
     },
   )
+  const ctrlPipe = proc.stdio[3] as NodeJS.WritableStream | null
+  ctrlPipe?.on('error', () => undefined)
+
+  const emit = (evt: TerminalSessionEvent) => {
+    emitter.emit('event', evt)
+  }
 
   proc.stdout?.on('data', (data: Buffer) => {
-    pushEvent({
-      event: 'data',
-      payload: { data: data.toString() },
-    })
+    const text = data.toString()
+    appendReplay(text)
+    emit({ event: 'data', payload: { data: text } })
   })
 
-  // stderr from the helper itself (not the shell)
   proc.stderr?.on('data', (data: Buffer) => {
     const msg = data.toString()
-    if (msg.trim()) {
-      if (import.meta.env.DEV) console.error('[pty-helper stderr]', msg)
+    if (msg.trim() && import.meta.env.DEV) {
+      console.error('[pty-helper stderr]', msg)
     }
   })
 
   proc.on('exit', (exitCode, signal) => {
-    pushEvent({
-      event: 'exit',
-      payload: { exitCode, signal: signal ?? undefined },
-    })
-    emitter.emit('close')
+    closed = true
+    emit({ event: 'exit', payload: { exitCode, signal: signal ?? undefined } })
     sessions.delete(sessionId)
   })
 
   proc.on('error', (err) => {
-    pushEvent({
-      event: 'error',
-      payload: { message: err.message },
-    })
+    emit({ event: 'error', payload: { message: err.message } })
   })
 
   const session: TerminalSession = {
     id: sessionId,
     createdAt: Date.now(),
-    emitter,
 
     sendInput(data: string) {
-      if (proc.stdin?.writable) {
-        proc.stdin.write(data)
-      }
+      if (proc.stdin?.writable) proc.stdin.write(data)
     },
 
-    resize(_newCols: number, _newRows: number) {
-      // Send SIGWINCH to the Python helper, which propagates to the PTY
-      if (proc.pid) {
-        // Note: can't update env on running ChildProcess, SIGWINCH alone is sent
+    resize(newCols: number, newRows: number) {
+      const c = Math.max(1, Math.floor(newCols))
+      const r = Math.max(1, Math.floor(newRows))
+      if (ctrlPipe && typeof ctrlPipe.write === 'function') {
         try {
-          process.kill(proc.pid, 'SIGWINCH')
+          ctrlPipe.write(`RESIZE ${c} ${r}\n`)
         } catch {
           /* */
         }
@@ -155,6 +170,10 @@ export function createTerminalSession(params: {
     },
 
     close() {
+      closed = true
+      // Detach the tmux client (pty-helper) AND kill the tmux session so
+      // the shell process actually goes away. This is an explicit user
+      // close — only path that should reap the tmux session.
       try {
         proc.kill('SIGTERM')
         setTimeout(() => {
@@ -167,20 +186,110 @@ export function createTerminalSession(params: {
       } catch {
         /* */
       }
+      tmuxKillSession(tmuxName).catch(() => {
+        /* */
+      })
       sessions.delete(sessionId)
     },
+
+    attach(handler: TerminalAttachHandler) {
+      if (replay.length > 0) {
+        handler({ event: 'data', payload: { data: replay } })
+      }
+      emitter.on('event', handler)
+      let detached = false
+      return () => {
+        if (detached) return
+        detached = true
+        emitter.off('event', handler)
+        // No idle-close. tmux session keeps running. Only an explicit
+        // close() (via UI tab-close) reaps the tmux session.
+      }
+    },
+
+    isClosed() {
+      return closed
+    },
+  }
+
+  // Detach helper for test resets — accessible only via the symbol below.
+  ;(session as TerminalSession & { __detach?: () => void }).__detach = () => {
+    try {
+      proc.kill('SIGTERM')
+    } catch {
+      /* */
+    }
   }
 
   sessions.set(sessionId, session)
   return session
 }
 
+// --- public API ------------------------------------------------------------
+
+export function getOrCreateTerminalSession(params: {
+  sessionId?: string
+  command?: Array<string>
+  cwd?: string
+  env?: Record<string, string>
+  cols?: number
+  rows?: number
+}): { session: TerminalSession; reused: boolean } {
+  if (params.sessionId) {
+    const existing = sessions.get(params.sessionId)
+    if (existing && !existing.isClosed()) {
+      return { session: existing, reused: true }
+    }
+    // Map miss but tmux session may still be alive (after a server
+    // restart or HMR that wiped the Map). Spawn a fresh bridge — pty-helper
+    // runs `tmux new-session -A` so it reattaches if the session exists.
+    const sessionId = params.sessionId
+    const bridge = createBridge({ ...params, sessionId })
+    return { session: bridge, reused: true }
+  }
+  const sessionId = randomUUID()
+  return {
+    session: createBridge({ ...params, sessionId }),
+    reused: false,
+  }
+}
+
 export function getTerminalSession(id: string): TerminalSession | null {
-  return sessions.get(id) ?? null
+  const s = sessions.get(id)
+  if (!s || s.isClosed()) return null
+  return s
 }
 
 export function closeTerminalSession(id: string): void {
   const session = sessions.get(id)
-  if (!session) return
+  if (!session) {
+    // Map miss — best effort: kill the tmux session if it's there.
+    tmuxKillSession(tmuxSessionForTab(id)).catch(() => {})
+    return
+  }
   session.close()
+}
+
+// --- test-only helpers -----------------------------------------------------
+
+/**
+ * Wipe the sessions Map. With `keepTmux: true`, the tmux sessions are
+ * left alive (simulating a vite HMR / server restart). Without, sessions
+ * are fully closed.
+ */
+export async function __resetSessionsForTest(opts?: {
+  keepTmux?: boolean
+}): Promise<void> {
+  const keep = !!opts?.keepTmux
+  for (const [id, s] of sessions) {
+    if (keep) {
+      const detach = (s as TerminalSession & { __detach?: () => void })
+        .__detach
+      if (detach) detach()
+    } else {
+      s.close()
+    }
+    sessions.delete(id)
+  }
+  await new Promise((r) => setTimeout(r, 200))
 }

@@ -1,6 +1,6 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { requireLocalOrAuth } from '../../server/auth-middleware'
-import { createTerminalSession } from '../../server/terminal-sessions'
+import { getOrCreateTerminalSession } from '../../server/terminal-sessions'
 import {
   getClientIp,
   rateLimit,
@@ -24,7 +24,7 @@ export const Route = createFileRoute('/api/terminal-stream')({
         const csrfCheck = requireJsonContentType(request)
         if (csrfCheck) return csrfCheck
         const ip = getClientIp(request)
-        if (!rateLimit(`terminal-stream:${ip}`, 10, 60_000)) {
+        if (!rateLimit(`terminal-stream:${ip}`, 30, 60_000)) {
           return rateLimitResponse()
         }
 
@@ -32,6 +32,10 @@ export const Route = createFileRoute('/api/terminal-stream')({
           string,
           unknown
         >
+        const requestedSessionId =
+          typeof body.sessionId === 'string' && body.sessionId.trim().length > 0
+            ? body.sessionId.trim()
+            : undefined
         const cwd =
           typeof body.cwd === 'string' && body.cwd.trim().length > 0
             ? body.cwd.trim()
@@ -66,15 +70,21 @@ export const Route = createFileRoute('/api/terminal-stream')({
               }
             }
 
-            let session: ReturnType<typeof createTerminalSession>
+            let session: ReturnType<
+              typeof getOrCreateTerminalSession
+            >['session']
+            let reused = false
 
             try {
-              session = createTerminalSession({
+              const result = getOrCreateTerminalSession({
+                sessionId: requestedSessionId,
                 command,
                 cwd,
                 cols,
                 rows,
               })
+              session = result.session
+              reused = result.reused
             } catch (error) {
               if (import.meta.env.DEV)
                 console.error(
@@ -90,29 +100,30 @@ export const Route = createFileRoute('/api/terminal-stream')({
               return
             }
 
-            send('session', { sessionId: session.id })
+            // Tell the client which sessionId they're on and whether this is
+            // a reattach (so the client can decide whether to clear its
+            // xterm before the replay is applied).
+            send('session', { sessionId: session.id, reused })
 
-            const handleEvent = (evt: { event: string; payload: unknown }) => {
-              if (evt.event === 'data') {
-                send('data', evt.payload)
-              } else if (evt.event === 'exit') {
-                send('exit', evt.payload)
-              }
-            }
-
-            const handleClose = () => {
-              send('close', { sessionId: session.id })
-              if (!isStreamActive) return
-              isStreamActive = false
+            // If reattaching and the client's dimensions differ from the PTY's
+            // last known size, nudge a resize. Cheap and safe.
+            if (reused && (cols || rows)) {
               try {
-                controller.close()
+                session.resize(cols ?? 80, rows ?? 24)
               } catch {
                 /* */
               }
             }
 
-            session.emitter.on('event', handleEvent)
-            session.emitter.on('close', handleClose)
+            const detach = session.attach((evt) => {
+              if (evt.event === 'data') {
+                send('data', evt.payload)
+              } else if (evt.event === 'exit') {
+                send('exit', evt.payload)
+              } else if (evt.event === 'error') {
+                send('error', evt.payload)
+              }
+            })
 
             const keepAlive = setInterval(() => {
               send('ping', { t: Date.now() })
@@ -121,9 +132,19 @@ export const Route = createFileRoute('/api/terminal-stream')({
             const abort = () => {
               isStreamActive = false
               clearInterval(keepAlive)
-              session.emitter.off('event', handleEvent)
-              session.emitter.off('close', handleClose)
-              session.close()
+              // Detach this subscriber, but DO NOT close the session. The PTY
+              // keeps running so the next connect (e.g. after page reload)
+              // can reattach and replay.
+              try {
+                detach()
+              } catch {
+                /* */
+              }
+              try {
+                controller.close()
+              } catch {
+                /* */
+              }
             }
 
             request.signal.addEventListener('abort', abort)

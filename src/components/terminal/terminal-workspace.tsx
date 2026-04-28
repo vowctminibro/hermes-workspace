@@ -150,6 +150,12 @@ export function TerminalWorkspace({
     (state) => state.setTabSessionId,
   )
   const setTabStatus = useTerminalPanelStore((state) => state.setTabStatus)
+  const setTabConnectionState = useTerminalPanelStore(
+    (state) => state.setTabConnectionState,
+  )
+  const setTabLastCwd = useTerminalPanelStore(
+    (state) => state.setTabLastCwd,
+  )
 
   const [termHeight, setTermHeight] = useState<number | null>(null)
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null)
@@ -167,6 +173,9 @@ export function TerminalWorkspace({
     new Map<string, ReadableStreamDefaultReader<Uint8Array>>(),
   )
   const connectedRef = useRef(new Set<string>())
+  // Set to true by closeTabResources / unmount paths so the SSE driver can
+  // distinguish an intentional abort from a transport-error mid-stream.
+  const abortedTabsRef = useRef(new Set<string>())
 
   const activeTab = useMemo(
     function activeTabMemo() {
@@ -304,6 +313,7 @@ export function TerminalWorkspace({
     tabId: string,
     sessionId: string | null,
   ) {
+    abortedTabsRef.current.add(tabId)
     const reader = readerMapRef.current.get(tabId)
     readerMapRef.current.delete(tabId)
     if (reader) {
@@ -371,50 +381,21 @@ export function TerminalWorkspace({
       if (!terminal) return
 
       connectedRef.current.add(tab.id)
+      abortedTabsRef.current.delete(tab.id)
       setTabStatus(tab.id, 'active')
+      setTabConnectionState(tab.id, 'connecting')
 
-      // Reattach to the prior PTY if we have one persisted. Server falls
-      // back to creating a new session if the id is unknown (e.g. server
-      // restarted, or the session exceeded its idle timeout).
-      const priorSessionId = tab.sessionId ?? undefined
-      const response = await fetch('/api/terminal-stream', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          sessionId: priorSessionId,
-          cwd: DEFAULT_TERMINAL_CWD,
-          // Let the server pick the shell from $SHELL
-          cols: terminal.cols,
-          rows: terminal.rows,
-        }),
-      }).catch(function handleError() {
-        return null
-      })
+      // Capture the non-null terminal so TS narrowing persists across nested
+      // closures and awaits below.
+      const activeTerminal = terminal
 
-      if (!response || !response.ok || !response.body) {
-        terminal.writeln('\r\n[terminal] failed to connect\r\n')
-        connectedRef.current.delete(tab.id)
-        setTabStatus(tab.id, 'idle')
-        return
-      }
-
-      const reader = response.body.getReader()
-      readerMapRef.current.set(tab.id, reader)
-      const decoder = new TextDecoder()
-      let buffer = ''
-
-      // Back-pressure-aware writer: queue data and only hand the next chunk to
-      // xterm after it signals the previous chunk has been parsed. Prevents the
-      // "UI freezes when server spams output" case the old throttled flusher hit
-      // once accumulated writes got large. Never slice — truncating cuts ANSI
-      // escapes (e.g. \x1b[2J\x1b[H) mid-stream and causes frames to paint on
-      // top of each other.
+      // Back-pressure-aware writer shared by every reconnect attempt for this
+      // tab. Queue accumulates across attempts; xterm gets the next chunk only
+      // after it signals the previous one parsed. Prevents UI freeze on big
+      // TUI redraws and never slices mid-ANSI escape.
       let writeQueue = ''
       let writing = false
       let writerClosed = false
-      // Capture the non-null terminal so TS narrowing persists across nested
-      // closures and awaits in the SSE loop below.
-      const activeTerminal = terminal
       function pumpWrites() {
         if (writing || writerClosed || !writeQueue) return
         const chunk = writeQueue
@@ -431,101 +412,190 @@ export function TerminalWorkspace({
         pumpWrites()
       }
 
-      // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- runtime safety
-      while (true) {
-        const readState = await reader.read().catch(function onReadError() {
-          return { done: true, value: undefined }
+      type AttemptOutcome =
+        | { kind: 'completed' } // received `exit` event — process ended
+        | { kind: 'aborted' } // close path cancelled the reader
+        | { kind: 'transport-error' } // fetch failed or read errored mid-stream
+
+      async function attemptStream(): Promise<AttemptOutcome> {
+        // Reattach to the prior PTY if we have one persisted. Server falls
+        // back to creating a new session if the id is unknown (e.g. server
+        // restarted hard enough to also lose the tmux server).
+        const currentTab = useTerminalPanelStore
+          .getState()
+          .tabs.find((t) => t.id === tab.id)
+        const priorSessionId = currentTab?.sessionId ?? tab.sessionId ?? undefined
+        const cwdForRequest =
+          currentTab?.lastCwd ?? tab.lastCwd ?? DEFAULT_TERMINAL_CWD
+
+        const response = await fetch('/api/terminal-stream', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            sessionId: priorSessionId,
+            cwd: cwdForRequest,
+            // Let the server pick the shell from $SHELL
+            cols: activeTerminal.cols,
+            rows: activeTerminal.rows,
+          }),
+        }).catch(function handleError() {
+          return null
         })
-        const value = readState.value
-        if (readState.done) break
-        if (!value) continue
 
-        buffer += decoder.decode(value, { stream: true })
-        const blocks = buffer.split('\n\n')
-        buffer = blocks.pop() ?? ''
+        if (abortedTabsRef.current.has(tab.id)) return { kind: 'aborted' }
+        if (!response || !response.ok || !response.body) {
+          return { kind: 'transport-error' }
+        }
 
-        for (let _bi = 0; _bi < blocks.length; _bi++) {
-          // Yield every 10 blocks to let input events through
-          if (_bi > 0 && _bi % 10 === 0)
-            await new Promise((r) => setTimeout(r, 0))
-          const block = blocks[_bi]
-          if (!block.trim()) continue
-          const lines = block.split('\n')
-          let eventName = ''
-          let eventData = ''
-          for (const line of lines) {
-            if (line.startsWith('event: ')) {
-              eventName = line.slice(7).trim()
+        const reader = response.body.getReader()
+        readerMapRef.current.set(tab.id, reader)
+        const decoder = new TextDecoder()
+        let buffer = ''
+        let gotExit = false
+        let sawData = false
+
+        // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- runtime safety
+        while (true) {
+          const readState = await reader.read().catch(function onReadError() {
+            return { done: true, value: undefined, errored: true } as const
+          })
+          if (abortedTabsRef.current.has(tab.id)) return { kind: 'aborted' }
+          const value = readState.value
+          if (readState.done) {
+            // Differentiate clean EOF (server closed stream after exit) vs.
+            // mid-stream error: the catch above tags errored; otherwise the
+            // server sent a clean close.
+            if ('errored' in readState && readState.errored) {
+              return { kind: 'transport-error' }
+            }
+            break
+          }
+          if (!value) continue
+
+          buffer += decoder.decode(value, { stream: true })
+          const blocks = buffer.split('\n\n')
+          buffer = blocks.pop() ?? ''
+
+          for (let _bi = 0; _bi < blocks.length; _bi++) {
+            // Yield every 10 blocks to let input events through
+            if (_bi > 0 && _bi % 10 === 0)
+              await new Promise((r) => setTimeout(r, 0))
+            const block = blocks[_bi]
+            if (!block.trim()) continue
+            const lines = block.split('\n')
+            let eventName = ''
+            let eventData = ''
+            for (const line of lines) {
+              if (line.startsWith('event: ')) {
+                eventName = line.slice(7).trim()
+                continue
+              }
+              if (line.startsWith('data: ')) {
+                eventData += line.slice(6)
+                continue
+              }
+              if (line.startsWith('data:')) {
+                eventData += line.slice(5)
+              }
+            }
+            if (!eventName || eventName === 'ping') continue
+
+            if (eventName === 'session' && eventData) {
+              const payload = JSON.parse(eventData) as TerminalSessionResponse
+              if (payload.sessionId) {
+                setTabSessionId(tab.id, payload.sessionId)
+                const nextTitle = tab.cwd === '~' ? tab.title : tab.cwd
+                renameTab(tab.id, nextTitle)
+                if (cwdForRequest && cwdForRequest !== '~') {
+                  setTabLastCwd(tab.id, cwdForRequest)
+                }
+              }
               continue
             }
-            if (line.startsWith('data: ')) {
-              eventData += line.slice(6)
+
+            if (eventName === 'data' && eventData) {
+              const payload = JSON.parse(eventData) as { data?: string }
+              if (typeof payload.data === 'string') {
+                if (!sawData) {
+                  sawData = true
+                  setTabConnectionState(tab.id, 'connected')
+                }
+                queueWrite(payload.data)
+              }
               continue
             }
-            if (line.startsWith('data:')) {
-              eventData += line.slice(5)
-            }
-          }
-          if (!eventName || eventName === 'ping') continue
 
-          if (eventName === 'session' && eventData) {
-            const payload = JSON.parse(eventData) as TerminalSessionResponse
-            if (payload.sessionId) {
-              // If the server couldn't reattach (stale sessionId after a
-              // server restart or idle GC), it hands us a brand new one.
-              // xterm was freshly instantiated on mount so it's already
-              // blank — nothing extra to clear here.
-              setTabSessionId(tab.id, payload.sessionId)
-              const nextTitle = tab.cwd === '~' ? tab.title : tab.cwd
-              renameTab(tab.id, nextTitle)
+            if (eventName === 'exit' && eventData) {
+              const payload = JSON.parse(eventData) as {
+                exitCode?: number
+                signal?: number
+              }
+              activeTerminal.writeln(
+                `\r\n[process exited${payload.exitCode != null ? ` code=${payload.exitCode}` : ''}]\r\n`,
+              )
+              gotExit = true
+              continue
             }
-            continue
-          }
 
-          if (eventName === 'data' && eventData) {
-            const payload = JSON.parse(eventData) as { data?: string }
-            if (typeof payload.data === 'string') {
-              queueWrite(payload.data)
+            if (eventName === 'error' && eventData) {
+              activeTerminal.writeln('\r\n[terminal] connection error\r\n')
             }
-            continue
-          }
-
-          if (eventName === 'exit' && eventData) {
-            const payload = JSON.parse(eventData) as {
-              exitCode?: number
-              signal?: number
-            }
-            terminal.writeln(
-              `\r\n[process exited${payload.exitCode != null ? ` code=${payload.exitCode}` : ''}]\r\n`,
-            )
-            continue
-          }
-
-          if (eventName === 'error' && eventData) {
-            terminal.writeln('\r\n[terminal] connection error\r\n')
           }
         }
+
+        if (gotExit) return { kind: 'completed' }
+        // Reader closed without an exit event and without an error — most
+        // likely the workspace server detached us mid-stream (vite restart
+        // / server crash). Treat as transport so reconnect kicks in; tmux
+        // session should still be alive.
+        return { kind: 'transport-error' }
       }
 
-      // Drain any remaining queued writes, then stop the writer.
-      if (writeQueue && !writing) pumpWrites()
-      writerClosed = true
-
-      // The reader loop ended. This happens on:
-      //   (1) component unmount / page reload (disposeOnUnmount cancels the
-      //       reader): the server detaches us but keeps the PTY alive. We
-      //       keep the sessionId in the store so the next mount reattaches.
-      //   (2) shell exited naturally: server emitted `exit`, then closed
-      //       the session and dropped it from its map. The sessionId will
-      //       be unknown next time and the server will mint a fresh one.
-      //   (3) explicit tab close: closeTabResources clears store state
-      //       and posts /api/terminal-close directly, independent of here.
-      // In none of these do we want to post /api/terminal-close or null
-      // the sessionId from this cleanup path.
-      setTabStatus(tab.id, 'idle')
-      connectedRef.current.delete(tab.id)
+      const RECONNECT_DELAYS_MS = [250, 500, 1000, 2000, 4000]
+      let attempt = 0
+      try {
+        // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- driver loop
+        while (true) {
+          const result = await attemptStream()
+          if (result.kind === 'completed' || result.kind === 'aborted') {
+            setTabConnectionState(tab.id, 'disconnected')
+            return
+          }
+          // transport-error
+          if (attempt >= RECONNECT_DELAYS_MS.length) {
+            activeTerminal.writeln(
+              '\r\n[terminal] reconnect attempts exhausted — click "reconnect" to retry\r\n',
+            )
+            setTabConnectionState(tab.id, 'disconnected')
+            return
+          }
+          setTabConnectionState(tab.id, 'reconnecting')
+          await new Promise((r) =>
+            setTimeout(r, RECONNECT_DELAYS_MS[attempt]),
+          )
+          if (abortedTabsRef.current.has(tab.id)) {
+            setTabConnectionState(tab.id, 'disconnected')
+            return
+          }
+          attempt++
+          // Reset sawData via fresh closure inside attemptStream — it'll
+          // flip back to 'connected' on the next data event.
+        }
+      } finally {
+        // Drain any remaining queued writes, then stop the writer.
+        if (writeQueue && !writing) pumpWrites()
+        writerClosed = true
+        setTabStatus(tab.id, 'idle')
+        connectedRef.current.delete(tab.id)
+      }
     },
-    [renameTab, setTabSessionId, setTabStatus],
+    [
+      renameTab,
+      setTabConnectionState,
+      setTabLastCwd,
+      setTabSessionId,
+      setTabStatus,
+    ],
   )
 
   const ensureTerminalForTab = useCallback(

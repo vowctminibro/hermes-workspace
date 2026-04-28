@@ -5,6 +5,11 @@ const DEFAULT_PANEL_HEIGHT = 280
 const MIN_PANEL_HEIGHT = 100
 
 export type TerminalTabStatus = 'active' | 'idle'
+export type TerminalConnectionState =
+  | 'connecting'
+  | 'connected'
+  | 'reconnecting'
+  | 'disconnected'
 
 export type TerminalTab = {
   id: string
@@ -12,6 +17,8 @@ export type TerminalTab = {
   cwd: string
   sessionId: string | null
   status: TerminalTabStatus
+  connectionState: TerminalConnectionState
+  lastCwd: string | null
 }
 
 type TerminalPanelState = {
@@ -30,6 +37,11 @@ type TerminalPanelState = {
   renameTab: (tabId: string, title: string) => void
   setTabSessionId: (tabId: string, sessionId: string | null) => void
   setTabStatus: (tabId: string, status: TerminalTabStatus) => void
+  setTabConnectionState: (
+    tabId: string,
+    state: TerminalConnectionState,
+  ) => void
+  setTabLastCwd: (tabId: string, cwd: string) => void
 }
 
 function createDefaultTab(counter: number, cwd = '~'): TerminalTab {
@@ -39,6 +51,8 @@ function createDefaultTab(counter: number, cwd = '~'): TerminalTab {
     cwd,
     sessionId: null,
     status: 'idle',
+    connectionState: 'connecting',
+    lastCwd: null,
   }
 }
 
@@ -135,6 +149,25 @@ export const useTerminalPanelStore = create<TerminalPanelState>()(
           ),
         }))
       },
+      setTabConnectionState: function setTabConnectionState(
+        tabId: string,
+        connectionState: TerminalConnectionState,
+      ) {
+        set((state) => ({
+          tabs: state.tabs.map((tab) =>
+            tab.id === tabId ? { ...tab, connectionState } : tab,
+          ),
+        }))
+      },
+      setTabLastCwd: function setTabLastCwd(tabId: string, cwd: string) {
+        const trimmed = cwd.trim()
+        if (!trimmed) return
+        set((state) => ({
+          tabs: state.tabs.map((tab) =>
+            tab.id === tabId ? { ...tab, lastCwd: trimmed } : tab,
+          ),
+        }))
+      },
     }),
     {
       name: 'terminal-panel-state',
@@ -142,7 +175,9 @@ export const useTerminalPanelStore = create<TerminalPanelState>()(
         return {
           isPanelOpen: state.isPanelOpen,
           panelHeight: state.panelHeight,
-          tabs: state.tabs,
+          // Strip runtime-only connectionState before persisting; it must
+          // reset to 'connecting' on every fresh page load.
+          tabs: state.tabs.map(({ connectionState: _drop, ...rest }) => rest),
           activeTabId: state.activeTabId,
           terminalCounter: state.terminalCounter,
         }
@@ -163,6 +198,13 @@ export const useTerminalPanelStore = create<TerminalPanelState>()(
           if (!activeExists) {
             state.activeTabId = state.tabs[0].id
           }
+          // Persisted tabs from older versions of the store may lack
+          // connectionState/lastCwd. Re-hydrate them with safe defaults.
+          state.tabs = state.tabs.map((tab) => ({
+            ...tab,
+            connectionState: 'connecting',
+            lastCwd: tab.lastCwd ?? null,
+          }))
         }
       },
     },

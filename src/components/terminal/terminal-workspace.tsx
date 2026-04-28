@@ -12,6 +12,7 @@ import {
   SidebarLeft01Icon,
 } from '@hugeicons/core-free-icons'
 import { Popover } from '@base-ui/react/popover'
+import { TERMINAL_CLEAR_EVENT } from '@/components/terminal-shortcut-listener'
 import type { FitAddon } from 'xterm-addon-fit'
 import type * as FitAddonModule from 'xterm-addon-fit'
 import type { ITerminalAddon, Terminal } from 'xterm'
@@ -982,6 +983,28 @@ export function TerminalWorkspace({
       })
     },
     [resizeSession],
+  )
+
+  // Cmd+K — clear the active xterm. The shortcut listener dispatches the
+  // event globally so it works no matter which DOM node has focus inside
+  // the terminal panel.
+  useEffect(
+    function listenForClearShortcut() {
+      function onClear() {
+        const currentActiveId = useTerminalPanelStore.getState().activeTabId
+        const term = terminalMapRef.current.get(currentActiveId)
+        try {
+          term?.clear()
+        } catch {
+          /* ignore */
+        }
+      }
+      window.addEventListener(TERMINAL_CLEAR_EVENT, onClear)
+      return function cleanup() {
+        window.removeEventListener(TERMINAL_CLEAR_EVENT, onClear)
+      }
+    },
+    [],
   )
 
   useEffect(

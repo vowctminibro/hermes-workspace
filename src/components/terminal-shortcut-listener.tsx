@@ -1,8 +1,9 @@
 import { useEffect } from 'react'
-import { useTerminalPanelStore } from '@/stores/terminal-panel-store'
+import { useNavigate, useRouterState } from '@tanstack/react-router'
 
 export function TerminalShortcutListener() {
-  const togglePanel = useTerminalPanelStore((state) => state.togglePanel)
+  const navigate = useNavigate()
+  const pathname = useRouterState({ select: (s) => s.location.pathname })
 
   useEffect(
     function registerGlobalTerminalShortcut() {
@@ -11,7 +12,7 @@ export function TerminalShortcutListener() {
         const isBacktick = event.key === '`' || event.code === 'Backquote'
         if (!hasModifier || !isBacktick) return
         event.preventDefault()
-        togglePanel()
+        if (pathname !== '/terminal') navigate({ to: '/terminal' })
       }
 
       window.addEventListener('keydown', onKeyDown)
@@ -19,7 +20,7 @@ export function TerminalShortcutListener() {
         window.removeEventListener('keydown', onKeyDown)
       }
     },
-    [togglePanel],
+    [navigate, pathname],
   )
 
   return null

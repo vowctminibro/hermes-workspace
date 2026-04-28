@@ -12,9 +12,11 @@ import {
 } from '@hugeicons/core-free-icons'
 import type { FitAddon } from 'xterm-addon-fit'
 import type * as FitAddonModule from 'xterm-addon-fit'
-import type { Terminal } from 'xterm'
+import type { ITerminalAddon, Terminal } from 'xterm'
 import type * as XtermModule from 'xterm'
 import type * as WebLinksAddonModule from 'xterm-addon-web-links'
+import type * as WebglAddonModule from 'xterm-addon-webgl'
+import type * as CanvasAddonModule from 'xterm-addon-canvas'
 import type { DebugAnalysis } from '@/components/terminal/debug-panel'
 import type { TerminalTab } from '@/stores/terminal-panel-store'
 import { DebugPanel } from '@/components/terminal/debug-panel'
@@ -22,25 +24,40 @@ import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 import { useTerminalPanelStore } from '@/stores/terminal-panel-store'
 
-// Dynamic imports to avoid SSR crash (xterm uses `self` which doesn't exist on server)
+// Dynamic imports to avoid SSR crash (xterm uses `self` which doesn't exist on server).
+// Loader is idempotent — concurrent callers share the same in-flight promise.
 let xtermLoaded = false
+let xtermLoadPromise: Promise<void> | null = null
 let TerminalCtor: typeof XtermModule.Terminal
 let FitAddonCtor: typeof FitAddonModule.FitAddon
 let WebLinksAddonCtor: typeof WebLinksAddonModule.WebLinksAddon
+let WebglAddonCtor: typeof WebglAddonModule.WebglAddon | null = null
+let CanvasAddonCtor: typeof CanvasAddonModule.CanvasAddon | null = null
 
-async function ensureXterm() {
-  if (xtermLoaded) return
-  const [xtermMod, fitMod, linksMod] = await Promise.all([
-    import('xterm'),
-    import('xterm-addon-fit'),
-    import('xterm-addon-web-links'),
-  ])
-  // Load CSS on client only
-  await import('xterm/css/xterm.css')
-  TerminalCtor = xtermMod.Terminal
-  FitAddonCtor = fitMod.FitAddon
-  WebLinksAddonCtor = linksMod.WebLinksAddon
-  xtermLoaded = true
+function ensureXterm(): Promise<void> {
+  if (xtermLoaded) return Promise.resolve()
+  if (xtermLoadPromise) return xtermLoadPromise
+  xtermLoadPromise = (async () => {
+    const [xtermMod, fitMod, linksMod] = await Promise.all([
+      import('xterm'),
+      import('xterm-addon-fit'),
+      import('xterm-addon-web-links'),
+    ])
+    // Load CSS on client only
+    await import('xterm/css/xterm.css')
+    TerminalCtor = xtermMod.Terminal
+    FitAddonCtor = fitMod.FitAddon
+    WebLinksAddonCtor = linksMod.WebLinksAddon
+    // Renderers are optional — if either fails to load we fall back silently.
+    const [webglMod, canvasMod] = await Promise.all([
+      import('xterm-addon-webgl').catch(() => null),
+      import('xterm-addon-canvas').catch(() => null),
+    ])
+    WebglAddonCtor = webglMod?.WebglAddon ?? null
+    CanvasAddonCtor = canvasMod?.CanvasAddon ?? null
+    xtermLoaded = true
+  })()
+  return xtermLoadPromise
 }
 
 type ContextMenuState = {
@@ -60,10 +77,14 @@ type TerminalWorkspaceProps = {
 
 type TerminalSessionResponse = {
   sessionId?: string
+  reused?: boolean
 }
 
 const DEFAULT_TERMINAL_CWD = '~/.hermes'
 const TERMINAL_BG = '#0d0d0d'
+const TERMINAL_SCROLLBACK = 5000
+// Debounce window for resize-driven fit() calls — avoids fit-storms during drags.
+const RESIZE_DEBOUNCE_MS = 50
 
 function toDebugAnalysis(value: unknown): DebugAnalysis | null {
   if (!value || typeof value !== 'object') return null
@@ -139,6 +160,9 @@ export function TerminalWorkspace({
   const containerMapRef = useRef(new Map<string, HTMLDivElement>())
   const terminalMapRef = useRef(new Map<string, Terminal>())
   const fitMapRef = useRef(new Map<string, FitAddon>())
+  const rendererMapRef = useRef(new Map<string, ITerminalAddon>())
+  const resizeObserverMapRef = useRef(new Map<string, ResizeObserver>())
+  const resizeTimerMapRef = useRef(new Map<string, number>())
   const readerMapRef = useRef(
     new Map<string, ReadableStreamDefaultReader<Uint8Array>>(),
   )
@@ -287,6 +311,20 @@ export function TerminalWorkspace({
         return undefined
       })
     }
+    const observer = resizeObserverMapRef.current.get(tabId)
+    observer?.disconnect()
+    resizeObserverMapRef.current.delete(tabId)
+    const pendingResize = resizeTimerMapRef.current.get(tabId)
+    if (pendingResize) window.clearTimeout(pendingResize)
+    resizeTimerMapRef.current.delete(tabId)
+    const renderer = rendererMapRef.current.get(tabId)
+    // Dispose renderer before terminal so WebGL tears down cleanly.
+    try {
+      renderer?.dispose()
+    } catch {
+      /* ignore renderer teardown errors */
+    }
+    rendererMapRef.current.delete(tabId)
     const terminal = terminalMapRef.current.get(tabId)
     terminal?.dispose()
     terminalMapRef.current.delete(tabId)
@@ -335,10 +373,15 @@ export function TerminalWorkspace({
       connectedRef.current.add(tab.id)
       setTabStatus(tab.id, 'active')
 
+      // Reattach to the prior PTY if we have one persisted. Server falls
+      // back to creating a new session if the id is unknown (e.g. server
+      // restarted, or the session exceeded its idle timeout).
+      const priorSessionId = tab.sessionId ?? undefined
       const response = await fetch('/api/terminal-stream', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
+          sessionId: priorSessionId,
           cwd: DEFAULT_TERMINAL_CWD,
           // Let the server pick the shell from $SHELL
           cols: terminal.cols,
@@ -360,26 +403,32 @@ export function TerminalWorkspace({
       const decoder = new TextDecoder()
       let buffer = ''
 
-      // Throttled terminal writes — yields to input events between flushes
-      let writeBuf = ''
-      let flushTimer: ReturnType<typeof setTimeout> | null = null
-      const FLUSH_MS = 80 // ~12fps — generous gaps for input
-      const MAX_BUF = 8192 // drop old data if buffer overflows (screen redraws)
-      function flushWrites() {
-        flushTimer = null
-        if (writeBuf && terminal) {
-          const chunk = writeBuf
-          writeBuf = ''
-          terminal.write(chunk)
-        }
+      // Back-pressure-aware writer: queue data and only hand the next chunk to
+      // xterm after it signals the previous chunk has been parsed. Prevents the
+      // "UI freezes when server spams output" case the old throttled flusher hit
+      // once accumulated writes got large. Never slice — truncating cuts ANSI
+      // escapes (e.g. \x1b[2J\x1b[H) mid-stream and causes frames to paint on
+      // top of each other.
+      let writeQueue = ''
+      let writing = false
+      let writerClosed = false
+      // Capture the non-null terminal so TS narrowing persists across nested
+      // closures and awaits in the SSE loop below.
+      const activeTerminal = terminal
+      function pumpWrites() {
+        if (writing || writerClosed || !writeQueue) return
+        const chunk = writeQueue
+        writeQueue = ''
+        writing = true
+        activeTerminal.write(chunk, function onWritten() {
+          writing = false
+          if (writerClosed) return
+          if (writeQueue) pumpWrites()
+        })
       }
       function queueWrite(data: string) {
-        writeBuf += data
-        // If buffer is huge (TUI redraw flood), keep only the tail
-        if (writeBuf.length > MAX_BUF) {
-          writeBuf = writeBuf.slice(-MAX_BUF)
-        }
-        if (!flushTimer) flushTimer = setTimeout(flushWrites, FLUSH_MS)
+        writeQueue += data
+        pumpWrites()
       }
 
       // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- runtime safety
@@ -422,6 +471,10 @@ export function TerminalWorkspace({
           if (eventName === 'session' && eventData) {
             const payload = JSON.parse(eventData) as TerminalSessionResponse
             if (payload.sessionId) {
+              // If the server couldn't reattach (stale sessionId after a
+              // server restart or idle GC), it hands us a brand new one.
+              // xterm was freshly instantiated on mount so it's already
+              // blank — nothing extra to clear here.
               setTabSessionId(tab.id, payload.sessionId)
               const nextTitle = tab.cwd === '~' ? tab.title : tab.cwd
               renameTab(tab.id, nextTitle)
@@ -454,27 +507,23 @@ export function TerminalWorkspace({
         }
       }
 
-      // Flush any remaining buffered writes
-      if (flushTimer) clearTimeout(flushTimer)
-      flushWrites()
+      // Drain any remaining queued writes, then stop the writer.
+      if (writeQueue && !writing) pumpWrites()
+      writerClosed = true
 
-      const latestTab = useTerminalPanelStore
-        .getState()
-        .tabs.find((item) => item.id === tab.id)
-      if (latestTab?.sessionId) {
-        await fetch('/api/terminal-close', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ sessionId: latestTab.sessionId }),
-        }).catch(function ignore() {
-          return undefined
-        })
-      }
-      setTabSessionId(tab.id, null)
+      // The reader loop ended. This happens on:
+      //   (1) component unmount / page reload (disposeOnUnmount cancels the
+      //       reader): the server detaches us but keeps the PTY alive. We
+      //       keep the sessionId in the store so the next mount reattaches.
+      //   (2) shell exited naturally: server emitted `exit`, then closed
+      //       the session and dropped it from its map. The sessionId will
+      //       be unknown next time and the server will mint a fresh one.
+      //   (3) explicit tab close: closeTabResources clears store state
+      //       and posts /api/terminal-close directly, independent of here.
+      // In none of these do we want to post /api/terminal-close or null
+      // the sessionId from this cleanup path.
       setTabStatus(tab.id, 'idle')
       connectedRef.current.delete(tab.id)
-
-      // No auto-reconnect — user can create a new tab if needed
     },
     [renameTab, setTabSessionId, setTabStatus],
   )
@@ -504,6 +553,12 @@ export function TerminalWorkspace({
         cursorBlink: true,
         fontSize: isMobile ? 11 : 13,
         fontFamily: 'JetBrains Mono, Menlo, Monaco, Consolas, monospace',
+        scrollback: TERMINAL_SCROLLBACK,
+        // Turn off smooth scroll animations — they stack with rapid writes
+        // and can produce visual trails on heavy output.
+        smoothScrollDuration: 0,
+        // macOption → Meta makes option-keys work as expected in vim/emacs/etc.
+        macOptionIsMeta: true,
         theme: {
           background: TERMINAL_BG,
           foreground: '#e6e6e6',
@@ -516,15 +571,93 @@ export function TerminalWorkspace({
       terminal.loadAddon(fitAddon)
       terminal.loadAddon(webLinks)
       terminal.open(container)
-      fitAddon.fit()
+
+      // Attach GPU renderer: WebGL → Canvas → DOM (built-in fallback).
+      // The DOM renderer is what produces the overlapping-line artifacts under
+      // heavy ANSI output, so we really want to avoid it.
+      let renderer: ITerminalAddon | null = null
+      function activateCanvasFallback() {
+        if (!CanvasAddonCtor) return
+        try {
+          const canvas = new CanvasAddonCtor()
+          terminal.loadAddon(canvas)
+          renderer = canvas
+          rendererMapRef.current.set(tab.id, canvas)
+        } catch {
+          /* fall back to DOM renderer */
+        }
+      }
+      if (WebglAddonCtor) {
+        try {
+          const webgl = new WebglAddonCtor()
+          // If the GPU context is lost (tab backgrounded, driver hiccup, …)
+          // transparently swap to Canvas so the terminal keeps rendering.
+          webgl.onContextLoss(function onContextLoss() {
+            try {
+              webgl.dispose()
+            } catch {
+              /* ignore */
+            }
+            if (rendererMapRef.current.get(tab.id) === webgl) {
+              rendererMapRef.current.delete(tab.id)
+            }
+            activateCanvasFallback()
+          })
+          terminal.loadAddon(webgl)
+          renderer = webgl
+          rendererMapRef.current.set(tab.id, webgl)
+        } catch {
+          activateCanvasFallback()
+        }
+      } else {
+        activateCanvasFallback()
+      }
+      // silence unused-var lint — keep the binding for future renderer swaps
+      void renderer
+
+      // Defer initial fit until the next frame so the container has its
+      // final laid-out size (avoids a 0-col/0-row measurement that xterm
+      // then permanently rounds down from).
+      requestAnimationFrame(function initialFit() {
+        try {
+          fitAddon.fit()
+        } catch {
+          /* ignore */
+        }
+        void resizeSession(tab.id, terminal)
+      })
 
       terminal.onData(function onData(data) {
         void sendInput(tab.id, data)
       })
 
+      // Per-container ResizeObserver catches layout shifts that don't fire
+      // window resize (sidebar toggles, panel drags, flex reflows, font load).
+      // Debounced so drag-resize doesn't fit-storm.
+      if (typeof ResizeObserver !== 'undefined') {
+        const observer = new ResizeObserver(function onContainerResize() {
+          const existing = resizeTimerMapRef.current.get(tab.id)
+          if (existing) window.clearTimeout(existing)
+          const timer = window.setTimeout(function runFit() {
+            resizeTimerMapRef.current.delete(tab.id)
+            const fitNow = fitMapRef.current.get(tab.id)
+            const termNow = terminalMapRef.current.get(tab.id)
+            if (!fitNow || !termNow) return
+            try {
+              fitNow.fit()
+            } catch {
+              /* ignore */
+            }
+            void resizeSession(tab.id, termNow)
+          }, RESIZE_DEBOUNCE_MS)
+          resizeTimerMapRef.current.set(tab.id, timer)
+        })
+        observer.observe(container)
+        resizeObserverMapRef.current.set(tab.id, observer)
+      }
+
       terminalMapRef.current.set(tab.id, terminal)
       fitMapRef.current.set(tab.id, fitAddon)
-      void resizeSession(tab.id, terminal)
       void connectTab(tab)
     },
     [connectTab, resizeSession, sendInput],
@@ -613,6 +746,8 @@ export function TerminalWorkspace({
 
   useEffect(
     function fitOnResize() {
+      let debounceTimer: number | null = null
+
       function refitAll() {
         for (const fitAddon of fitMapRef.current.values()) {
           try {
@@ -629,22 +764,29 @@ export function TerminalWorkspace({
         }
       }
 
+      function scheduleRefit() {
+        if (debounceTimer) window.clearTimeout(debounceTimer)
+        debounceTimer = window.setTimeout(function runRefit() {
+          debounceTimer = null
+          refitAll()
+        }, RESIZE_DEBOUNCE_MS)
+      }
+
       function handleResize() {
         // Update height from visualViewport (keyboard-aware on mobile)
         const vv = window.visualViewport
-        if (vv) {
-          setTermHeight(vv.height)
-        }
-        refitAll()
+        if (vv) setTermHeight(vv.height)
+        scheduleRefit()
       }
 
-      const timeout = window.setTimeout(handleResize, 50)
+      const initial = window.setTimeout(handleResize, 50)
       window.addEventListener('resize', handleResize)
       window.visualViewport?.addEventListener('resize', handleResize)
       window.visualViewport?.addEventListener('scroll', handleResize)
 
       return function cleanup() {
-        window.clearTimeout(timeout)
+        window.clearTimeout(initial)
+        if (debounceTimer) window.clearTimeout(debounceTimer)
         window.removeEventListener('resize', handleResize)
         window.visualViewport?.removeEventListener('resize', handleResize)
         window.visualViewport?.removeEventListener('scroll', handleResize)
@@ -661,6 +803,22 @@ export function TerminalWorkspace({
         })
       }
       readerMapRef.current.clear()
+      for (const observer of resizeObserverMapRef.current.values()) {
+        observer.disconnect()
+      }
+      resizeObserverMapRef.current.clear()
+      for (const timer of resizeTimerMapRef.current.values()) {
+        window.clearTimeout(timer)
+      }
+      resizeTimerMapRef.current.clear()
+      for (const renderer of rendererMapRef.current.values()) {
+        try {
+          renderer.dispose()
+        } catch {
+          /* ignore */
+        }
+      }
+      rendererMapRef.current.clear()
       for (const terminal of terminalMapRef.current.values()) {
         terminal.dispose()
       }

@@ -85,7 +85,6 @@ import { FileExplorerSidebar } from '@/components/file-explorer'
 import { SEARCH_MODAL_EVENTS } from '@/hooks/use-search-modal'
 import { SIDEBAR_TOGGLE_EVENT } from '@/hooks/use-global-shortcuts'
 import { useWorkspaceStore } from '@/stores/workspace-store'
-import { TerminalPanel } from '@/components/terminal-panel'
 import { InspectorPanel } from '@/components/inspector/inspector-panel'
 import { useTerminalPanelStore } from '@/stores/terminal-panel-store'
 import { useModelSuggestions } from '@/hooks/use-model-suggestions'
@@ -2728,7 +2727,7 @@ export function ChatScreen({
           ) : null}
         </main>
       </div>
-      {!compact && !hideUi && !isMobile && !isFocusMode && <TerminalPanel />}
+      {/* TerminalPanel removed — dual-mounts with persistent fullscreen in workspace-shell, causing 2 PTY sessions per tab. Use /terminal route. */}
       <InspectorPanel />
 
       {suggestion && (

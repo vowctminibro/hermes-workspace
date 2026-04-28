@@ -21,6 +21,7 @@ import {
   isEditablePath,
   readHubConfig,
   updateHubField,
+  validateValueForPath,
 } from '../../server/hub-config'
 
 export const Route = createFileRoute('/api/hub-config')({
@@ -73,17 +74,14 @@ export const Route = createFileRoute('/api/hub-config')({
           )
         }
 
-        // Allow strings and string arrays — covers every editable path
-        // currently whitelisted (titles, descriptions, goal lists).
+        // Per-path shape validation lives next to the whitelist in
+        // hub-config.ts so it stays in sync with the schema.
         const value = body.value
-        const valueOk =
-          typeof value === 'string' ||
-          (Array.isArray(value) && value.every((v) => typeof v === 'string'))
-        if (!valueOk) {
+        if (!validateValueForPath(path, value)) {
           return new Response(
             JSON.stringify({
               ok: false,
-              error: 'value must be a string or string[]',
+              error: `value shape invalid for "${path}"`,
             }),
             { status: 400, headers: { 'Content-Type': 'application/json' } },
           )

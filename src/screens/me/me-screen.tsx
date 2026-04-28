@@ -1,0 +1,918 @@
+/**
+ * /me — Vow's personal information hub. Distinct from /hub: this page
+ * is about *him*, not the Hermes infrastructure. Bento-grid layout,
+ * warm amber/rose palette, full inline edit on every widget, and an
+ * AI side panel that can read the hub.yaml context to help him think
+ * about what's there.
+ *
+ * Storage is shared with /hub (~/.hermes/hub.yaml) so updates here
+ * propagate to the Brain/system dashboard and vice versa. Each list
+ * widget POSTs the entire array on every save — single user, no race
+ * concerns, simpler state machine.
+ */
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { HugeiconsIcon } from '@hugeicons/react'
+import {
+  Add01Icon,
+  BubbleChatIcon,
+  Cancel01Icon,
+  CommandLineIcon,
+  Delete02Icon,
+  LinkSquare02Icon,
+  PencilEdit02Icon,
+  Tick02Icon,
+  UserIcon,
+} from '@hugeicons/core-free-icons'
+import { cn } from '@/lib/utils'
+import { Button } from '@/components/ui/button'
+import { MeCompanionPanel } from '@/screens/me/me-companion-panel'
+
+type LinkRow = { label: string; url: string; icon: string }
+type ToolRow = { name: string; category: string; note: string }
+type WorkRow = { name: string; description: string; status: string }
+
+type HubConfig = {
+  current_focus?: { title?: string; description?: string; updated_at?: string }
+  identity?: {
+    display_name?: string
+    bio?: string
+    avatar_url?: string
+    status?: string
+    links?: Array<{ label?: string; url?: string; icon?: string }>
+  }
+  tools?: Array<{ name?: string; category?: string; note?: string }>
+  work_categories?: Array<{
+    name?: string
+    description?: string
+    status?: string
+  }>
+  goals?: { this_week?: Array<string>; long_term?: Array<string> }
+}
+
+const REFRESH_INTERVAL_MS = 30_000
+
+export function MeScreen() {
+  const [config, setConfig] = useState<HubConfig | null>(null)
+  const [loadError, setLoadError] = useState<string | null>(null)
+  const [companionOpen, setCompanionOpen] = useState(false)
+
+  const fetchConfig = useCallback(async function fetchConfig() {
+    try {
+      const res = await fetch('/api/hub-config', {
+        credentials: 'same-origin',
+      })
+      if (!res.ok) throw new Error(`hub-config ${res.status}`)
+      setConfig((await res.json()) as HubConfig)
+      setLoadError(null)
+    } catch (err) {
+      setLoadError((err as Error).message)
+    }
+  }, [])
+
+  useEffect(
+    function pollWhileVisible() {
+      void fetchConfig()
+      const handle = window.setInterval(function tick() {
+        if (document.visibilityState === 'visible') void fetchConfig()
+      }, REFRESH_INTERVAL_MS)
+      return function cleanup() {
+        window.clearInterval(handle)
+      }
+    },
+    [fetchConfig],
+  )
+
+  const updateField = useCallback(
+    async function updateField(path: string, value: unknown) {
+      const res = await fetch('/api/hub-config', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
+        body: JSON.stringify({ path, value }),
+      })
+      if (!res.ok) {
+        throw new Error(
+          `update failed: ${res.status} ${await res.text().catch(() => '')}`,
+        )
+      }
+      setConfig((await res.json()) as HubConfig)
+    },
+    [],
+  )
+
+  const identity = config?.identity ?? {}
+  const tools = config?.tools ?? []
+  const workCategories = config?.work_categories ?? []
+  const goals = config?.goals ?? {}
+  const links = identity.links ?? []
+
+  return (
+    <div
+      className="relative min-h-full overflow-y-auto"
+      style={{
+        background:
+          'radial-gradient(1100px 700px at 12% -10%, rgba(244, 114, 22, 0.18), transparent 60%), radial-gradient(900px 600px at 100% 0%, rgba(225, 29, 72, 0.14), transparent 55%), linear-gradient(180deg, #1a0e07 0%, #0f0a08 100%)',
+        color: '#f5e6dc',
+      }}
+    >
+      <div
+        className={cn(
+          'mx-auto flex max-w-[1280px] gap-6 px-5 py-7 transition-all duration-300 sm:px-8 sm:py-10',
+          companionOpen ? 'pr-[420px] xl:pr-[440px]' : '',
+        )}
+      >
+        <div className="flex-1 space-y-6">
+          <header className="flex flex-wrap items-center justify-between gap-3">
+            <div className="space-y-1">
+              <h1 className="text-2xl font-semibold tracking-tight sm:text-3xl">
+                {identity.display_name?.trim() || 'You'}
+              </h1>
+              <p className="text-xs text-amber-100/60">
+                Personal hub — everything you run, build, and aim at, in one
+                glance. Edit anything by clicking the pencil.
+              </p>
+            </div>
+            <div className="flex items-center gap-2">
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={() => setCompanionOpen((v) => !v)}
+                className={cn(
+                  'border border-amber-500/30 text-amber-100 hover:bg-amber-500/10',
+                  companionOpen && 'bg-amber-500/15',
+                )}
+              >
+                <HugeiconsIcon
+                  icon={BubbleChatIcon}
+                  size={14}
+                  strokeWidth={1.5}
+                />
+                {companionOpen ? 'Hide companion' : 'Chat about this hub'}
+              </Button>
+            </div>
+          </header>
+
+          {loadError ? (
+            <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 px-4 py-3 text-sm text-rose-200">
+              Couldn’t load hub: {loadError}
+            </div>
+          ) : null}
+
+          {/* Bento grid: profile spans 2, others wrap. */}
+          <div className="grid grid-cols-1 gap-5 lg:grid-cols-3">
+            <ProfileCard
+              identity={identity}
+              focus={config?.current_focus}
+              onUpdate={updateField}
+              className="lg:col-span-2"
+            />
+            <LinksCard
+              links={links}
+              onUpdate={(rows) =>
+                updateField(
+                  'identity.links',
+                  rows.map(rowNoEmpty) as Array<LinkRow>,
+                )
+              }
+            />
+            <WorkCategoriesCard
+              rows={workCategories}
+              onUpdate={(rows) => updateField('work_categories', rows)}
+              className="lg:col-span-2"
+            />
+            <GoalsCard
+              thisWeek={goals.this_week ?? []}
+              longTerm={goals.long_term ?? []}
+              onUpdate={updateField}
+            />
+            <ToolsCard
+              rows={tools}
+              onUpdate={(rows) => updateField('tools', rows)}
+              className="lg:col-span-3"
+            />
+          </div>
+        </div>
+      </div>
+
+      {companionOpen ? (
+        <div className="fixed inset-y-0 right-0 z-30 w-[420px] max-w-[100vw] border-l border-amber-500/15 bg-[#160d09]/95 shadow-2xl backdrop-blur xl:w-[440px]">
+          <MeCompanionPanel
+            config={config}
+            onClose={() => setCompanionOpen(false)}
+          />
+        </div>
+      ) : null}
+    </div>
+  )
+}
+
+// ── card shell shared by every widget ──────────────────────────────
+
+function rowNoEmpty<T extends Record<string, string>>(row: T): T {
+  // collapse undefined → empty string so yaml round-trip stays clean
+  const out = {} as Record<string, string>
+  for (const key of Object.keys(row)) {
+    out[key] = (row[key] ?? '').toString()
+  }
+  return out as T
+}
+
+function CardShell({
+  title,
+  hint,
+  icon,
+  actions,
+  className,
+  children,
+}: {
+  title: string
+  hint?: string
+  icon?: React.ReactNode
+  actions?: React.ReactNode
+  className?: string
+  children: React.ReactNode
+}) {
+  return (
+    <section
+      className={cn(
+        'flex min-h-0 flex-col rounded-2xl border border-amber-500/15 bg-amber-950/15 p-5 shadow-lg shadow-black/40 backdrop-blur',
+        className,
+      )}
+      style={{ background: 'rgba(255, 240, 220, 0.04)' }}
+    >
+      <header className="mb-4 flex items-start justify-between gap-3">
+        <div className="flex min-w-0 flex-col gap-0.5">
+          <div className="flex items-center gap-2 text-amber-200/80">
+            {icon}
+            <h2 className="text-[13px] font-semibold uppercase tracking-[0.16em]">
+              {title}
+            </h2>
+          </div>
+          {hint ? (
+            <span className="text-[11px] text-amber-100/40">{hint}</span>
+          ) : null}
+        </div>
+        {actions}
+      </header>
+      <div className="flex-1">{children}</div>
+    </section>
+  )
+}
+
+function PencilButton({
+  onClick,
+  label = 'Edit',
+}: {
+  onClick: () => void
+  label?: string
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className="rounded-md p-1.5 text-amber-100/50 hover:bg-amber-500/10 hover:text-amber-100"
+      aria-label={label}
+      title={label}
+    >
+      <HugeiconsIcon icon={PencilEdit02Icon} size={14} strokeWidth={1.5} />
+    </button>
+  )
+}
+
+function inputClass() {
+  return 'w-full rounded-md border border-amber-500/20 bg-black/30 px-2.5 py-1.5 text-[13px] text-amber-50 placeholder:text-amber-100/30 focus:border-amber-400/60 focus:outline-none'
+}
+
+// ── widgets ────────────────────────────────────────────────────────
+
+function ProfileCard({
+  identity,
+  focus,
+  onUpdate,
+  className,
+}: {
+  identity: HubConfig['identity']
+  focus: HubConfig['current_focus']
+  onUpdate: (path: string, value: unknown) => Promise<void>
+  className?: string
+}) {
+  const [editing, setEditing] = useState(false)
+  const [draft, setDraft] = useState({
+    display_name: '',
+    bio: '',
+    avatar_url: '',
+    status: '',
+    focus_title: '',
+  })
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  const begin = () => {
+    setDraft({
+      display_name: identity?.display_name ?? '',
+      bio: identity?.bio ?? '',
+      avatar_url: identity?.avatar_url ?? '',
+      status: identity?.status ?? '',
+      focus_title: focus?.title ?? '',
+    })
+    setError(null)
+    setEditing(true)
+  }
+
+  const save = async () => {
+    setSaving(true)
+    setError(null)
+    try {
+      const updates: Array<[string, string]> = [
+        ['identity.display_name', draft.display_name],
+        ['identity.bio', draft.bio],
+        ['identity.avatar_url', draft.avatar_url],
+        ['identity.status', draft.status],
+        ['current_focus.title', draft.focus_title],
+      ]
+      for (const [path, value] of updates) {
+        await onUpdate(path, value)
+      }
+      setEditing(false)
+    } catch (err) {
+      setError((err as Error).message)
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <CardShell
+      title="Profile"
+      icon={<HugeiconsIcon icon={UserIcon} size={14} strokeWidth={1.5} />}
+      actions={!editing && <PencilButton onClick={begin} />}
+      className={className}
+    >
+      {editing ? (
+        <div className="space-y-2.5">
+          <input
+            value={draft.display_name}
+            placeholder="Display name"
+            onChange={(e) =>
+              setDraft({ ...draft, display_name: e.target.value })
+            }
+            className={inputClass()}
+            disabled={saving}
+          />
+          <input
+            value={draft.bio}
+            placeholder="Short bio"
+            onChange={(e) => setDraft({ ...draft, bio: e.target.value })}
+            className={inputClass()}
+            disabled={saving}
+          />
+          <input
+            value={draft.avatar_url}
+            placeholder="Avatar URL (paste a link to a photo)"
+            onChange={(e) =>
+              setDraft({ ...draft, avatar_url: e.target.value })
+            }
+            className={inputClass()}
+            disabled={saving}
+          />
+          <input
+            value={draft.status}
+            placeholder="Status pill, e.g. ‘deep work · Q2 launch prep’"
+            onChange={(e) => setDraft({ ...draft, status: e.target.value })}
+            className={inputClass()}
+            disabled={saving}
+          />
+          <input
+            value={draft.focus_title}
+            placeholder="What you're focused on right now"
+            onChange={(e) =>
+              setDraft({ ...draft, focus_title: e.target.value })
+            }
+            className={inputClass()}
+            disabled={saving}
+          />
+          {error ? (
+            <div className="text-[11px] text-rose-300">{error}</div>
+          ) : null}
+          <div className="flex gap-2 pt-1">
+            <Button size="sm" onClick={() => void save()} disabled={saving}>
+              <HugeiconsIcon icon={Tick02Icon} size={14} strokeWidth={1.5} />
+              Save
+            </Button>
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => setEditing(false)}
+              disabled={saving}
+            >
+              Cancel
+            </Button>
+          </div>
+        </div>
+      ) : (
+        <div className="flex flex-wrap items-start gap-5">
+          {identity?.avatar_url ? (
+            <img
+              src={identity.avatar_url}
+              alt={identity.display_name ?? ''}
+              className="size-20 shrink-0 rounded-full object-cover ring-2 ring-amber-400/30"
+              onError={(e) => {
+                ;(e.currentTarget as HTMLImageElement).style.display = 'none'
+              }}
+            />
+          ) : (
+            <div className="flex size-20 shrink-0 items-center justify-center rounded-full bg-amber-500/15 text-amber-200">
+              <HugeiconsIcon icon={UserIcon} size={28} strokeWidth={1.5} />
+            </div>
+          )}
+          <div className="min-w-0 flex-1 space-y-2">
+            {identity?.bio ? (
+              <p className="text-sm leading-relaxed text-amber-50/90">
+                {identity.bio}
+              </p>
+            ) : (
+              <p className="text-sm italic text-amber-100/40">
+                Click the pencil to add a bio.
+              </p>
+            )}
+            <div className="flex flex-wrap items-center gap-2 pt-1">
+              {identity?.status ? (
+                <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500/15 px-3 py-1 text-[11px] font-medium text-emerald-300 ring-1 ring-emerald-500/30">
+                  <span className="size-1.5 animate-pulse rounded-full bg-emerald-400" />
+                  {identity.status}
+                </span>
+              ) : null}
+              {focus?.title ? (
+                <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-500/15 px-3 py-1 text-[11px] font-medium text-amber-200 ring-1 ring-amber-500/30">
+                  Focus · {focus.title}
+                </span>
+              ) : null}
+            </div>
+          </div>
+        </div>
+      )}
+    </CardShell>
+  )
+}
+
+function LinksCard({
+  links,
+  onUpdate,
+}: {
+  links: HubConfig extends { identity?: infer I }
+    ? I extends { links?: infer L }
+      ? L extends Array<infer Item>
+        ? Array<Item>
+        : Array<{ label?: string; url?: string; icon?: string }>
+      : Array<{ label?: string; url?: string; icon?: string }>
+    : Array<{ label?: string; url?: string; icon?: string }>
+  onUpdate: (
+    rows: Array<{ label: string; url: string; icon: string }>,
+  ) => Promise<void>
+}) {
+  return (
+    <ListEditorCard<{ label: string; url: string; icon: string }>
+      title="Identity & links"
+      icon={
+        <HugeiconsIcon icon={LinkSquare02Icon} size={14} strokeWidth={1.5} />
+      }
+      hint="X, Telegram, Line, LinkedIn, Facebook, GitHub…"
+      rows={(links ?? []).map((l) => ({
+        label: (l as { label?: string }).label ?? '',
+        url: (l as { url?: string }).url ?? '',
+        icon: (l as { icon?: string }).icon ?? '',
+      }))}
+      empty="No links yet — add your X, Telegram, GitHub, etc."
+      newRow={() => ({ label: '', url: '', icon: '' })}
+      fields={[
+        { key: 'label', placeholder: 'Label, e.g. "X (Evan)"' },
+        { key: 'url', placeholder: 'https://…' },
+      ]}
+      renderDisplay={(rows) => (
+        <ul className="flex flex-wrap gap-2">
+          {rows.map((r, i) => (
+            <li key={`${r.url}-${i}`}>
+              <a
+                href={r.url || '#'}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 rounded-full bg-amber-500/10 px-3 py-1 text-[12px] text-amber-100 ring-1 ring-amber-500/25 hover:bg-amber-500/20"
+              >
+                <HugeiconsIcon
+                  icon={LinkSquare02Icon}
+                  size={11}
+                  strokeWidth={1.5}
+                />
+                {r.label || r.url}
+              </a>
+            </li>
+          ))}
+        </ul>
+      )}
+      onUpdate={onUpdate}
+    />
+  )
+}
+
+function ToolsCard({
+  rows,
+  onUpdate,
+  className,
+}: {
+  rows: HubConfig['tools']
+  onUpdate: (rows: Array<ToolRow>) => Promise<void>
+  className?: string
+}) {
+  return (
+    <ListEditorCard<ToolRow>
+      title="Tools I use"
+      icon={
+        <HugeiconsIcon icon={CommandLineIcon} size={14} strokeWidth={1.5} />
+      }
+      hint="Categorize anything you reach for — Linear, Notion, Cloudflare, …"
+      rows={(rows ?? []).map((r) => ({
+        name: r.name ?? '',
+        category: r.category ?? '',
+        note: r.note ?? '',
+      }))}
+      empty="No tools yet — add what you actually use day-to-day."
+      newRow={() => ({ name: '', category: '', note: '' })}
+      fields={[
+        { key: 'name', placeholder: 'Tool name' },
+        { key: 'category', placeholder: 'Category, e.g. "Project tracking"' },
+        { key: 'note', placeholder: 'Optional note' },
+      ]}
+      renderDisplay={(rows) => {
+        const groups = new Map<string, Array<ToolRow>>()
+        for (const r of rows) {
+          const key = r.category || 'Uncategorized'
+          if (!groups.has(key)) groups.set(key, [])
+          groups.get(key)!.push(r)
+        }
+        return (
+          <div className="space-y-3">
+            {Array.from(groups.entries()).map(([cat, list]) => (
+              <div key={cat}>
+                <div className="mb-1.5 text-[10px] font-semibold uppercase tracking-wider text-amber-100/40">
+                  {cat}
+                </div>
+                <ul className="flex flex-wrap gap-2">
+                  {list.map((r, i) => (
+                    <li
+                      key={`${r.name}-${i}`}
+                      className="inline-flex items-center gap-1 rounded-md bg-black/30 px-2.5 py-1 text-[12px] text-amber-50 ring-1 ring-amber-500/15"
+                      title={r.note}
+                    >
+                      {r.name}
+                      {r.note ? (
+                        <span className="text-amber-100/40">— {r.note}</span>
+                      ) : null}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ))}
+          </div>
+        )
+      }}
+      className={className}
+      onUpdate={onUpdate}
+    />
+  )
+}
+
+function WorkCategoriesCard({
+  rows,
+  onUpdate,
+  className,
+}: {
+  rows: HubConfig['work_categories']
+  onUpdate: (rows: Array<WorkRow>) => Promise<void>
+  className?: string
+}) {
+  return (
+    <ListEditorCard<WorkRow>
+      title="Work categories"
+      icon={
+        <HugeiconsIcon icon={CommandLineIcon} size={14} strokeWidth={1.5} />
+      }
+      hint="The lanes you spend time on, with what's currently happening in each"
+      rows={(rows ?? []).map((r) => ({
+        name: r.name ?? '',
+        description: r.description ?? '',
+        status: r.status ?? '',
+      }))}
+      empty="No work categories yet — add the lanes (e.g. ContributionDAO, Story Protocol, Hermes)."
+      newRow={() => ({ name: '', description: '', status: '' })}
+      fields={[
+        { key: 'name', placeholder: 'Lane name' },
+        { key: 'description', placeholder: 'What this lane is about' },
+        { key: 'status', placeholder: 'Status: what’s happening now' },
+      ]}
+      renderDisplay={(rows) => (
+        <ul className="grid gap-3 sm:grid-cols-2">
+          {rows.map((r, i) => (
+            <li
+              key={`${r.name}-${i}`}
+              className="rounded-xl border border-amber-500/15 bg-black/25 p-3"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[13px] font-semibold text-amber-100">
+                  {r.name || '(unnamed)'}
+                </span>
+                {r.status ? (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-rose-500/15 px-2 py-0.5 text-[10px] font-medium text-rose-200 ring-1 ring-rose-500/30">
+                    <span className="size-1 animate-pulse rounded-full bg-rose-400" />
+                    {r.status}
+                  </span>
+                ) : null}
+              </div>
+              {r.description ? (
+                <p className="mt-1 text-[12px] leading-relaxed text-amber-50/70">
+                  {r.description}
+                </p>
+              ) : null}
+            </li>
+          ))}
+        </ul>
+      )}
+      className={className}
+      onUpdate={onUpdate}
+    />
+  )
+}
+
+function GoalsCard({
+  thisWeek,
+  longTerm,
+  onUpdate,
+}: {
+  thisWeek: Array<string>
+  longTerm: Array<string>
+  onUpdate: (path: string, value: unknown) => Promise<void>
+}) {
+  return (
+    <CardShell
+      title="Goals"
+      hint="Short-term + long-term"
+      icon={<HugeiconsIcon icon={Tick02Icon} size={14} strokeWidth={1.5} />}
+    >
+      <div className="grid gap-4 sm:grid-cols-2">
+        <StringListSubpanel
+          label="This week"
+          value={thisWeek}
+          placeholder="Add a goal for this week"
+          onSave={(next) => onUpdate('goals.this_week', next)}
+        />
+        <StringListSubpanel
+          label="Long term"
+          value={longTerm}
+          placeholder="Add an ambition"
+          onSave={(next) => onUpdate('goals.long_term', next)}
+        />
+      </div>
+    </CardShell>
+  )
+}
+
+function StringListSubpanel({
+  label,
+  value,
+  placeholder,
+  onSave,
+}: {
+  label: string
+  value: Array<string>
+  placeholder: string
+  onSave: (next: Array<string>) => Promise<void>
+}) {
+  const [draft, setDraft] = useState('')
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  const add = async () => {
+    const trimmed = draft.trim()
+    if (!trimmed) return
+    setSaving(true)
+    setError(null)
+    try {
+      await onSave([...value, trimmed])
+      setDraft('')
+    } catch (err) {
+      setError((err as Error).message)
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const remove = async (idx: number) => {
+    setSaving(true)
+    setError(null)
+    try {
+      await onSave(value.filter((_, i) => i !== idx))
+    } catch (err) {
+      setError((err as Error).message)
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <div>
+      <div className="mb-2 text-[10px] font-semibold uppercase tracking-wider text-amber-100/50">
+        {label}
+      </div>
+      <ul className="space-y-1.5">
+        {value.length === 0 ? (
+          <li className="text-[12px] italic text-amber-100/30">
+            Nothing yet.
+          </li>
+        ) : (
+          value.map((item, i) => (
+            <li
+              key={`${item}-${i}`}
+              className="group flex items-start justify-between gap-2 rounded-md bg-black/20 px-2.5 py-1.5 text-[13px] text-amber-50"
+            >
+              <span className="flex-1">{item}</span>
+              <button
+                type="button"
+                onClick={() => void remove(i)}
+                className="rounded p-0.5 text-amber-100/30 opacity-0 hover:bg-amber-500/15 hover:text-amber-100 group-hover:opacity-100"
+                disabled={saving}
+                aria-label="Remove"
+              >
+                <HugeiconsIcon
+                  icon={Delete02Icon}
+                  size={12}
+                  strokeWidth={1.5}
+                />
+              </button>
+            </li>
+          ))
+        )}
+      </ul>
+      <div className="mt-2 flex gap-1.5">
+        <input
+          value={draft}
+          placeholder={placeholder}
+          onChange={(e) => setDraft(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') {
+              e.preventDefault()
+              void add()
+            }
+          }}
+          className={inputClass()}
+          disabled={saving}
+        />
+        <button
+          type="button"
+          onClick={() => void add()}
+          disabled={saving || !draft.trim()}
+          className="rounded-md bg-amber-500/15 px-2.5 text-amber-200 hover:bg-amber-500/25 disabled:cursor-not-allowed disabled:opacity-30"
+          aria-label="Add"
+        >
+          <HugeiconsIcon icon={Add01Icon} size={14} strokeWidth={1.5} />
+        </button>
+      </div>
+      {error ? (
+        <div className="mt-1 text-[11px] text-rose-300">{error}</div>
+      ) : null}
+    </div>
+  )
+}
+
+// Generic list editor — used by Links, Tools, WorkCategories.
+type FieldDef<T> = { key: keyof T; placeholder: string }
+
+function ListEditorCard<T extends Record<string, string>>({
+  title,
+  icon,
+  hint,
+  rows,
+  empty,
+  newRow,
+  fields,
+  renderDisplay,
+  onUpdate,
+  className,
+}: {
+  title: string
+  icon: React.ReactNode
+  hint?: string
+  rows: Array<T>
+  empty: string
+  newRow: () => T
+  fields: Array<FieldDef<T>>
+  renderDisplay: (rows: Array<T>) => React.ReactNode
+  onUpdate: (rows: Array<T>) => Promise<void>
+  className?: string
+}) {
+  const [editing, setEditing] = useState(false)
+  const [draft, setDraft] = useState<Array<T>>([])
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  const begin = () => {
+    setDraft(rows.length > 0 ? rows.map((r) => ({ ...r })) : [newRow()])
+    setError(null)
+    setEditing(true)
+  }
+
+  const updateCell = (idx: number, key: keyof T, value: string) => {
+    setDraft((prev) =>
+      prev.map((row, i) => (i === idx ? { ...row, [key]: value } : row)),
+    )
+  }
+
+  const addRow = () => setDraft((prev) => [...prev, newRow()])
+  const removeRow = (idx: number) =>
+    setDraft((prev) => prev.filter((_, i) => i !== idx))
+
+  const save = async () => {
+    setSaving(true)
+    setError(null)
+    try {
+      // Drop entirely-empty rows so the user doesn't accumulate noise.
+      const clean = draft.filter((row) =>
+        Object.values(row).some((v) => (v ?? '').toString().trim()),
+      )
+      await onUpdate(clean)
+      setEditing(false)
+    } catch (err) {
+      setError((err as Error).message)
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <CardShell
+      title={title}
+      icon={icon}
+      hint={hint}
+      actions={!editing && <PencilButton onClick={begin} />}
+      className={className}
+    >
+      {editing ? (
+        <div className="space-y-2">
+          {draft.map((row, idx) => (
+            <div
+              key={idx}
+              className="flex flex-wrap gap-1.5 rounded-lg border border-amber-500/15 bg-black/25 p-2"
+            >
+              {fields.map((f) => (
+                <input
+                  key={String(f.key)}
+                  value={(row[f.key] ?? '') as string}
+                  placeholder={f.placeholder}
+                  onChange={(e) => updateCell(idx, f.key, e.target.value)}
+                  className={cn(inputClass(), 'flex-1 min-w-[140px]')}
+                  disabled={saving}
+                />
+              ))}
+              <button
+                type="button"
+                onClick={() => removeRow(idx)}
+                className="rounded-md p-1.5 text-amber-100/40 hover:bg-rose-500/15 hover:text-rose-300"
+                disabled={saving}
+                aria-label="Remove row"
+              >
+                <HugeiconsIcon
+                  icon={Delete02Icon}
+                  size={14}
+                  strokeWidth={1.5}
+                />
+              </button>
+            </div>
+          ))}
+          <div className="flex flex-wrap gap-2 pt-1">
+            <Button size="sm" variant="outline" onClick={addRow} disabled={saving}>
+              <HugeiconsIcon icon={Add01Icon} size={14} strokeWidth={1.5} />
+              Add row
+            </Button>
+            <Button size="sm" onClick={() => void save()} disabled={saving}>
+              <HugeiconsIcon icon={Tick02Icon} size={14} strokeWidth={1.5} />
+              Save
+            </Button>
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => setEditing(false)}
+              disabled={saving}
+            >
+              Cancel
+            </Button>
+          </div>
+          {error ? (
+            <div className="text-[11px] text-rose-300">{error}</div>
+          ) : null}
+        </div>
+      ) : rows.length === 0 ? (
+        <p className="text-[12px] italic text-amber-100/40">{empty}</p>
+      ) : (
+        renderDisplay(rows)
+      )}
+    </CardShell>
+  )
+}

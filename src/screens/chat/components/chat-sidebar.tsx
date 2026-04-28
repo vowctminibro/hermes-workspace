@@ -13,6 +13,7 @@ import {
   MessageMultiple01Icon,
   Moon02Icon,
   PencilEdit02Icon,
+  ProfileIcon,
   PuzzleIcon,
 
   Rocket01Icon,
@@ -754,6 +755,7 @@ function ChatSidebarComponent({
 
   const isDashboardActive = pathname === '/dashboard'
   const isHubActive = pathname.startsWith('/hub')
+  const isMeActive = pathname.startsWith('/me')
 
   const mainItems: Array<NavItemDef> = [
     {
@@ -769,6 +771,13 @@ function ChatSidebarComponent({
       icon: Rocket01Icon,
       label: 'Hub',
       active: isHubActive,
+    },
+    {
+      kind: 'link',
+      to: '/me',
+      icon: ProfileIcon,
+      label: 'Me',
+      active: isMeActive,
     },
     {
       kind: 'link',

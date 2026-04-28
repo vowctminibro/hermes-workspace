@@ -24,9 +24,16 @@ export type HubConfigShape = {
   identity?: {
     display_name?: string
     bio?: string
+    avatar_url?: string
+    status?: string
     links?: Array<{ label?: string; url?: string; icon?: string }>
   }
   tools?: Array<{ name?: string; category?: string; note?: string }>
+  work_categories?: Array<{
+    name?: string
+    description?: string
+    status?: string
+  }>
   communities?: Array<{ name?: string; role?: string; url?: string }>
   goals?: {
     this_week?: Array<string>
@@ -47,8 +54,15 @@ function hubConfigPath(): string {
 function emptyConfig(): HubConfigShape {
   return {
     current_focus: { title: '', description: '', updated_at: '' },
-    identity: { display_name: '', bio: '', links: [] },
+    identity: {
+      display_name: '',
+      bio: '',
+      avatar_url: '',
+      status: '',
+      links: [],
+    },
     tools: [],
+    work_categories: [],
     communities: [],
     goals: { this_week: [], long_term: [] },
     subscriptions: [],
@@ -73,18 +87,82 @@ export function readHubConfig(): HubConfigShape {
  * Whitelist of paths the inline-edit endpoint is allowed to touch. We
  * never let arbitrary keys be overwritten by an HTTP caller — that's
  * how you let a stray fetch nuke the user's config schema.
+ *
+ * Each path also declares the shape we accept so a malformed POST
+ * (object where a string is expected, etc.) doesn't corrupt the yaml.
  */
-const EDITABLE_PATHS = new Set([
-  'current_focus.title',
-  'current_focus.description',
-  'identity.display_name',
-  'identity.bio',
-  'goals.this_week',
-  'goals.long_term',
-])
+type EditableShape =
+  | 'string'
+  | 'string-array'
+  | 'link-array'
+  | 'tool-array'
+  | 'work-category-array'
+  | 'community-array'
+  | 'subscription-array'
+
+const EDITABLE_PATHS: Record<string, EditableShape> = {
+  'current_focus.title': 'string',
+  'current_focus.description': 'string',
+  'identity.display_name': 'string',
+  'identity.bio': 'string',
+  'identity.avatar_url': 'string',
+  'identity.status': 'string',
+  'identity.links': 'link-array',
+  tools: 'tool-array',
+  work_categories: 'work-category-array',
+  communities: 'community-array',
+  'goals.this_week': 'string-array',
+  'goals.long_term': 'string-array',
+  subscriptions: 'subscription-array',
+}
 
 export function isEditablePath(path: string): boolean {
-  return EDITABLE_PATHS.has(path)
+  return Object.prototype.hasOwnProperty.call(EDITABLE_PATHS, path)
+}
+
+function isStringArray(v: unknown): v is Array<string> {
+  return Array.isArray(v) && v.every((x) => typeof x === 'string')
+}
+
+function isObjArrayWithKeys(
+  v: unknown,
+  required: ReadonlyArray<string>,
+  optional: ReadonlyArray<string> = [],
+): boolean {
+  if (!Array.isArray(v)) return false
+  const allowed = new Set([...required, ...optional])
+  return v.every((entry) => {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry))
+      return false
+    for (const key of Object.keys(entry as Record<string, unknown>)) {
+      if (!allowed.has(key)) return false
+      const val = (entry as Record<string, unknown>)[key]
+      if (val !== undefined && val !== null && typeof val !== 'string')
+        return false
+    }
+    return true
+  })
+}
+
+export function validateValueForPath(path: string, value: unknown): boolean {
+  const shape = EDITABLE_PATHS[path]
+  if (!shape) return false
+  switch (shape) {
+    case 'string':
+      return typeof value === 'string'
+    case 'string-array':
+      return isStringArray(value)
+    case 'link-array':
+      return isObjArrayWithKeys(value, [], ['label', 'url', 'icon'])
+    case 'tool-array':
+      return isObjArrayWithKeys(value, [], ['name', 'category', 'note'])
+    case 'work-category-array':
+      return isObjArrayWithKeys(value, [], ['name', 'description', 'status'])
+    case 'community-array':
+      return isObjArrayWithKeys(value, [], ['name', 'role', 'url'])
+    case 'subscription-array':
+      return isObjArrayWithKeys(value, [], ['name', 'cost', 'renews'])
+  }
 }
 
 /**
@@ -95,6 +173,9 @@ export function isEditablePath(path: string): boolean {
 export function updateHubField(path: string, value: unknown): HubConfigShape {
   if (!isEditablePath(path)) {
     throw new Error(`field not editable: ${path}`)
+  }
+  if (!validateValueForPath(path, value)) {
+    throw new Error(`value shape invalid for ${path}`)
   }
   const filePath = hubConfigPath()
   const raw = existsSync(filePath) ? readFileSync(filePath, 'utf8') : ''

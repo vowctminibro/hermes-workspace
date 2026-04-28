@@ -16,6 +16,7 @@ import { Route as SettingsRouteImport } from './routes/settings'
 import { Route as ProfilesRouteImport } from './routes/profiles'
 import { Route as OperationsRouteImport } from './routes/operations'
 import { Route as MemoryRouteImport } from './routes/memory'
+import { Route as MeRouteImport } from './routes/me'
 import { Route as JobsRouteImport } from './routes/jobs'
 import { Route as HubRouteImport } from './routes/hub'
 import { Route as FilesRouteImport } from './routes/files'
@@ -49,6 +50,7 @@ import { Route as ApiPingRouteImport } from './routes/api/ping'
 import { Route as ApiPathsRouteImport } from './routes/api/paths'
 import { Route as ApiModelsRouteImport } from './routes/api/models'
 import { Route as ApiMemoryRouteImport } from './routes/api/memory'
+import { Route as ApiMeChatStreamRouteImport } from './routes/api/me-chat-stream'
 import { Route as ApiLocalProvidersRouteImport } from './routes/api/local-providers'
 import { Route as ApiHubConfigRouteImport } from './routes/api/hub-config'
 import { Route as ApiHistoryRouteImport } from './routes/api/history'
@@ -133,6 +135,11 @@ const OperationsRoute = OperationsRouteImport.update({
 const MemoryRoute = MemoryRouteImport.update({
   id: '/memory',
   path: '/memory',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const MeRoute = MeRouteImport.update({
+  id: '/me',
+  path: '/me',
   getParentRoute: () => rootRouteImport,
 } as any)
 const JobsRoute = JobsRouteImport.update({
@@ -298,6 +305,11 @@ const ApiModelsRoute = ApiModelsRouteImport.update({
 const ApiMemoryRoute = ApiMemoryRouteImport.update({
   id: '/api/memory',
   path: '/api/memory',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiMeChatStreamRoute = ApiMeChatStreamRouteImport.update({
+  id: '/api/me-chat-stream',
+  path: '/api/me-chat-stream',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ApiLocalProvidersRoute = ApiLocalProvidersRouteImport.update({
@@ -561,6 +573,7 @@ export interface FileRoutesByFullPath {
   '/files': typeof FilesRoute
   '/hub': typeof HubRoute
   '/jobs': typeof JobsRoute
+  '/me': typeof MeRoute
   '/memory': typeof MemoryRoute
   '/operations': typeof OperationsRoute
   '/profiles': typeof ProfilesRoute
@@ -586,6 +599,7 @@ export interface FileRoutesByFullPath {
   '/api/history': typeof ApiHistoryRoute
   '/api/hub-config': typeof ApiHubConfigRoute
   '/api/local-providers': typeof ApiLocalProvidersRoute
+  '/api/me-chat-stream': typeof ApiMeChatStreamRoute
   '/api/memory': typeof ApiMemoryRouteWithChildren
   '/api/models': typeof ApiModelsRoute
   '/api/paths': typeof ApiPathsRoute
@@ -653,6 +667,7 @@ export interface FileRoutesByTo {
   '/files': typeof FilesRoute
   '/hub': typeof HubRoute
   '/jobs': typeof JobsRoute
+  '/me': typeof MeRoute
   '/memory': typeof MemoryRoute
   '/operations': typeof OperationsRoute
   '/profiles': typeof ProfilesRoute
@@ -677,6 +692,7 @@ export interface FileRoutesByTo {
   '/api/history': typeof ApiHistoryRoute
   '/api/hub-config': typeof ApiHubConfigRoute
   '/api/local-providers': typeof ApiLocalProvidersRoute
+  '/api/me-chat-stream': typeof ApiMeChatStreamRoute
   '/api/memory': typeof ApiMemoryRouteWithChildren
   '/api/models': typeof ApiModelsRoute
   '/api/paths': typeof ApiPathsRoute
@@ -745,6 +761,7 @@ export interface FileRoutesById {
   '/files': typeof FilesRoute
   '/hub': typeof HubRoute
   '/jobs': typeof JobsRoute
+  '/me': typeof MeRoute
   '/memory': typeof MemoryRoute
   '/operations': typeof OperationsRoute
   '/profiles': typeof ProfilesRoute
@@ -770,6 +787,7 @@ export interface FileRoutesById {
   '/api/history': typeof ApiHistoryRoute
   '/api/hub-config': typeof ApiHubConfigRoute
   '/api/local-providers': typeof ApiLocalProvidersRoute
+  '/api/me-chat-stream': typeof ApiMeChatStreamRoute
   '/api/memory': typeof ApiMemoryRouteWithChildren
   '/api/models': typeof ApiModelsRoute
   '/api/paths': typeof ApiPathsRoute
@@ -839,6 +857,7 @@ export interface FileRouteTypes {
     | '/files'
     | '/hub'
     | '/jobs'
+    | '/me'
     | '/memory'
     | '/operations'
     | '/profiles'
@@ -864,6 +883,7 @@ export interface FileRouteTypes {
     | '/api/history'
     | '/api/hub-config'
     | '/api/local-providers'
+    | '/api/me-chat-stream'
     | '/api/memory'
     | '/api/models'
     | '/api/paths'
@@ -931,6 +951,7 @@ export interface FileRouteTypes {
     | '/files'
     | '/hub'
     | '/jobs'
+    | '/me'
     | '/memory'
     | '/operations'
     | '/profiles'
@@ -955,6 +976,7 @@ export interface FileRouteTypes {
     | '/api/history'
     | '/api/hub-config'
     | '/api/local-providers'
+    | '/api/me-chat-stream'
     | '/api/memory'
     | '/api/models'
     | '/api/paths'
@@ -1022,6 +1044,7 @@ export interface FileRouteTypes {
     | '/files'
     | '/hub'
     | '/jobs'
+    | '/me'
     | '/memory'
     | '/operations'
     | '/profiles'
@@ -1047,6 +1070,7 @@ export interface FileRouteTypes {
     | '/api/history'
     | '/api/hub-config'
     | '/api/local-providers'
+    | '/api/me-chat-stream'
     | '/api/memory'
     | '/api/models'
     | '/api/paths'
@@ -1115,6 +1139,7 @@ export interface RootRouteChildren {
   FilesRoute: typeof FilesRoute
   HubRoute: typeof HubRoute
   JobsRoute: typeof JobsRoute
+  MeRoute: typeof MeRoute
   MemoryRoute: typeof MemoryRoute
   OperationsRoute: typeof OperationsRoute
   ProfilesRoute: typeof ProfilesRoute
@@ -1140,6 +1165,7 @@ export interface RootRouteChildren {
   ApiHistoryRoute: typeof ApiHistoryRoute
   ApiHubConfigRoute: typeof ApiHubConfigRoute
   ApiLocalProvidersRoute: typeof ApiLocalProvidersRoute
+  ApiMeChatStreamRoute: typeof ApiMeChatStreamRoute
   ApiMemoryRoute: typeof ApiMemoryRouteWithChildren
   ApiModelsRoute: typeof ApiModelsRoute
   ApiPathsRoute: typeof ApiPathsRoute
@@ -1233,6 +1259,13 @@ declare module '@tanstack/react-router' {
       path: '/memory'
       fullPath: '/memory'
       preLoaderRoute: typeof MemoryRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/me': {
+      id: '/me'
+      path: '/me'
+      fullPath: '/me'
+      preLoaderRoute: typeof MeRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/jobs': {
@@ -1464,6 +1497,13 @@ declare module '@tanstack/react-router' {
       path: '/api/memory'
       fullPath: '/api/memory'
       preLoaderRoute: typeof ApiMemoryRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/me-chat-stream': {
+      id: '/api/me-chat-stream'
+      path: '/api/me-chat-stream'
+      fullPath: '/api/me-chat-stream'
+      preLoaderRoute: typeof ApiMeChatStreamRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/api/local-providers': {
@@ -1919,6 +1959,7 @@ const rootRouteChildren: RootRouteChildren = {
   FilesRoute: FilesRoute,
   HubRoute: HubRoute,
   JobsRoute: JobsRoute,
+  MeRoute: MeRoute,
   MemoryRoute: MemoryRoute,
   OperationsRoute: OperationsRoute,
   ProfilesRoute: ProfilesRoute,
@@ -1944,6 +1985,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiHistoryRoute: ApiHistoryRoute,
   ApiHubConfigRoute: ApiHubConfigRoute,
   ApiLocalProvidersRoute: ApiLocalProvidersRoute,
+  ApiMeChatStreamRoute: ApiMeChatStreamRoute,
   ApiMemoryRoute: ApiMemoryRouteWithChildren,
   ApiModelsRoute: ApiModelsRoute,
   ApiPathsRoute: ApiPathsRoute,

@@ -9,6 +9,7 @@ import {
   DashboardSquare01Icon,
   File01Icon,
   Menu01Icon,
+  ProfileIcon,
   PuzzleIcon,
   Rocket01Icon,
   Settings01Icon,
@@ -44,6 +45,13 @@ const NAV_ITEMS = [
     icon: Rocket01Icon,
     to: '/hub',
     match: (p: string) => p.startsWith('/hub'),
+  },
+  {
+    id: 'me',
+    label: 'Me',
+    icon: ProfileIcon,
+    to: '/me',
+    match: (p: string) => p.startsWith('/me'),
   },
   {
     id: 'terminal',

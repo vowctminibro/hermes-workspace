@@ -224,19 +224,27 @@ export const Route = createFileRoute('/api/terminal-chat-stream')({
             ? body.terminalContext.slice(-MAX_TERMINAL_CONTEXT_BYTES)
             : ''
 
-        const finalMessages: Array<ChatMessage> = [
-          { role: 'system', content: SYSTEM_PROMPT },
-        ]
+        // MiniMax rejects multi-system message lists with error 2013
+        // ("invalid chat setting"). Merge all system content into a single
+        // leading system message, then any user/assistant turns from the
+        // panel.
+        const systemParts = [SYSTEM_PROMPT]
         if (terminalContext.trim()) {
-          finalMessages.push({
-            role: 'system',
-            content:
-              'Recent terminal output (most recent at the bottom):\n```\n' +
+          systemParts.push(
+            'Recent terminal output (most recent at the bottom):\n```\n' +
               terminalContext +
               '\n```',
-          })
+          )
         }
-        finalMessages.push(...messages)
+        const finalMessages: Array<ChatMessage> = [
+          { role: 'system', content: systemParts.join('\n\n') },
+        ]
+        for (const msg of messages) {
+          // The companion only persists user/assistant turns, but defensively
+          // skip any rogue system role coming up from the client.
+          if (msg.role === 'system') continue
+          finalMessages.push(msg)
+        }
 
         const stream = new ReadableStream<Uint8Array>({
           async start(controller) {

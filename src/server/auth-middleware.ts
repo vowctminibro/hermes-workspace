@@ -98,14 +98,50 @@ function isLocalRequest(request: Request): boolean {
 }
 
 /**
+ * Check if the request carries a valid `Authorization: Bearer <token>`
+ * header. The accepted secret is HERMES_API_TOKEN — the same value the
+ * workspace already uses to authenticate outbound calls to the Hermes
+ * gateway. Re-using it for inbound API auth keeps scripting tools off
+ * the cookie-juggling path without introducing yet another secret to
+ * rotate. Empty / unset HERMES_API_TOKEN means Bearer is disabled.
+ */
+function isBearerAuthenticated(request: Request): boolean {
+  const expected = process.env.HERMES_API_TOKEN
+  if (!expected || expected.length === 0) return false
+
+  const header = request.headers.get('authorization')
+  if (!header) return false
+  const match = /^Bearer\s+(.+)$/i.exec(header)
+  if (!match) return false
+  const presented = match[1].trim()
+  if (!presented) return false
+
+  const presentedBuf = Buffer.from(presented, 'utf8')
+  const expectedBuf = Buffer.from(expected, 'utf8')
+  if (presentedBuf.length !== expectedBuf.length) return false
+  try {
+    return timingSafeEqual(presentedBuf, expectedBuf)
+  } catch {
+    return false
+  }
+}
+
+/**
  * Check if the request is authenticated.
  * Returns true if:
  * - Password protection is disabled, OR
- * - Request has a valid session token
+ * - Request has a valid `Authorization: Bearer <HERMES_API_TOKEN>`, OR
+ * - Request has a valid session cookie token
  */
 export function isAuthenticated(request: Request): boolean {
   // No password configured? No auth needed
   if (!isPasswordProtectionEnabled()) {
+    return true
+  }
+
+  // Bearer first — it's the script-friendly path and avoids hashing the
+  // cookie store on every header check.
+  if (isBearerAuthenticated(request)) {
     return true
   }
 

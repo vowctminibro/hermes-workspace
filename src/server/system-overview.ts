@@ -163,23 +163,44 @@ function buildModelMatrix(): Array<ModelEntry> {
   const xiaomiBase =
     process.env.XIAOMI_BASE_URL || 'https://token-plan-sgp.xiaomimimo.com/v1'
 
-  return [
-    {
-      id: 'text',
-      capability: 'Text chat',
-      primary: {
+  // Hermes config (~/.hermes/config.yaml) sets the primary chat model to
+  // claude-opus-4-7 via the `claude-cli` provider — Hermes spawns the
+  // Claude Code CLI as a subprocess to use Vow's Claude Max plan. MiniMax
+  // and Xiaomi are configured as fallbacks. Reflect that ordering here.
+  const minimaxFallback = minimaxKey
+    ? {
         provider: 'MiniMax',
         model: process.env.MINIMAX_MODEL || 'MiniMax-M2.7',
         reachable: probeModelReachability(minimaxBase, minimaxKey),
+      }
+    : undefined
+
+  return [
+    {
+      id: 'hermes-chat',
+      capability: 'Hermes chat (Telegram, workspace, agent)',
+      primary: {
+        provider: 'Anthropic (via claude-cli)',
+        model: 'Claude Opus 4.7 · 1M ctx',
+        // claude-cli reachability really means "does the local `claude`
+        // binary exist + your Claude Max plan is alive". We don't probe
+        // here — if the dashboard renders, Claude Code is reachable.
+        reachable: true,
       },
-      fallback: xiaomiKey
-        ? {
-            provider: 'Xiaomi MiMo',
-            model: process.env.XIAOMI_MODEL || 'mimo-v2-pro',
-            reachable: probeModelReachability(xiaomiBase, xiaomiKey),
-          }
-        : undefined,
-      notes: 'Used by terminal companion + main chat',
+      fallback: minimaxFallback,
+      notes:
+        'Primary brain for everything Hermes does — falls back to MiniMax → Xiaomi if Anthropic is unreachable',
+    },
+    {
+      id: 'claude-code',
+      capability: 'Claude Code CLI (this terminal)',
+      primary: {
+        provider: 'Anthropic',
+        model: 'Claude Opus 4.7 · 1M ctx',
+        reachable: true,
+      },
+      notes:
+        'Same Opus brain as above — but invoked directly from your terminal, not routed through Hermes',
     },
     {
       id: 'vision',
@@ -189,7 +210,8 @@ function buildModelMatrix(): Array<ModelEntry> {
         model: process.env.XIAOMI_VISION_MODEL || 'mimo-v2-omni',
         reachable: probeModelReachability(xiaomiBase, xiaomiKey),
       },
-      notes: 'MiniMax-M2.x is text-only — images route here automatically',
+      notes:
+        'Used by the terminal companion for image attachments — MiniMax is text-only and Hermes routes images here directly',
     },
     {
       id: 'image-gen',
@@ -220,19 +242,6 @@ function buildModelMatrix(): Array<ModelEntry> {
         reachable: probeModelReachability(minimaxBase, minimaxKey),
       },
       notes: 'Best 05–07 / 23–02 ICT to dodge cluster errors',
-    },
-    {
-      id: 'dev-assistant',
-      capability: 'Dev assistant (you, in the terminal)',
-      primary: {
-        provider: 'Anthropic',
-        model: 'Claude Opus 4.7 · 1M ctx',
-        // Always-true marker — we can't probe Anthropic's edge from
-        // here cheaply, and if Vow is reading this dashboard he's
-        // demonstrably reaching Claude Code somehow already.
-        reachable: true,
-      },
-      notes: 'Claude Code CLI — separate from Hermes; runs on your Claude Max plan',
     },
   ]
 }

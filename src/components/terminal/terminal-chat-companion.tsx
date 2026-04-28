@@ -14,19 +14,100 @@ import { HugeiconsIcon } from '@hugeicons/react'
 import {
   Cancel01Icon,
   Delete02Icon,
+  Attachment01Icon,
+  File01Icon,
   PlayIcon,
   Sent02Icon,
 } from '@hugeicons/core-free-icons'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 import { useTerminalPanelStore } from '@/stores/terminal-panel-store'
-import type { TerminalChatMessage } from '@/stores/terminal-panel-store'
+import type {
+  TerminalChatAttachment,
+  TerminalChatMessage,
+} from '@/stores/terminal-panel-store'
+
+const MAX_FILE_BYTES = 5 * 1024 * 1024
+const MAX_ATTACHMENTS_PER_MESSAGE = 5
+const TEXT_MIME_PATTERN = /^(text\/|application\/(json|xml|yaml|x-yaml|x-sh|javascript|typescript|toml))/i
+const TEXT_EXT_PATTERN =
+  /\.(txt|md|markdown|json|jsonl|ya?ml|toml|csv|tsv|log|sh|bash|zsh|fish|js|mjs|cjs|jsx|ts|tsx|py|rb|go|rs|c|h|cpp|hpp|java|kt|swift|php|sql|html?|css|scss|less|env|gitignore|dockerfile|conf|ini|xml)$/i
+const IMAGE_MIME_PATTERN = /^image\//i
 
 type Props = {
   /** Returns recent terminal output that should be sent as model context. */
   getTerminalContext: () => string
   /** Pipes a command into the active terminal (appends \r). */
   onRunCommand: (command: string) => void
+}
+
+function classifyFile(file: File): {
+  kind: 'image' | 'text' | 'unsupported'
+  contentType: string
+} {
+  const mime = (file.type || '').toLowerCase()
+  if (mime && IMAGE_MIME_PATTERN.test(mime)) {
+    return { kind: 'image', contentType: mime }
+  }
+  if (mime && TEXT_MIME_PATTERN.test(mime)) {
+    return { kind: 'text', contentType: mime }
+  }
+  // Some text-shaped files come through with empty type or octet-stream;
+  // fall back to extension sniffing.
+  if (TEXT_EXT_PATTERN.test(file.name)) {
+    return { kind: 'text', contentType: mime || 'text/plain' }
+  }
+  return { kind: 'unsupported', contentType: mime || 'application/octet-stream' }
+}
+
+function readFileAsDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onload = () => resolve(String(reader.result ?? ''))
+    reader.onerror = () => reject(reader.error ?? new Error('read failed'))
+    reader.readAsDataURL(file)
+  })
+}
+
+function readFileAsText(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onload = () => resolve(String(reader.result ?? ''))
+    reader.onerror = () => reject(reader.error ?? new Error('read failed'))
+    reader.readAsText(file)
+  })
+}
+
+async function fileToAttachment(
+  file: File,
+): Promise<TerminalChatAttachment | { error: string }> {
+  if (file.size > MAX_FILE_BYTES) {
+    return { error: `${file.name}: too large (max 5 MB)` }
+  }
+  const { kind, contentType } = classifyFile(file)
+  if (kind === 'unsupported') {
+    return { error: `${file.name}: unsupported file type` }
+  }
+  try {
+    const payload =
+      kind === 'image' ? await readFileAsDataUrl(file) : await readFileAsText(file)
+    return {
+      id: crypto.randomUUID(),
+      kind,
+      name: file.name,
+      contentType,
+      size: file.size,
+      payload,
+    }
+  } catch (err) {
+    return { error: `${file.name}: ${(err as Error).message}` }
+  }
+}
+
+function formatBytes(n: number): string {
+  if (n < 1024) return `${n} B`
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`
+  return `${(n / (1024 * 1024)).toFixed(1)} MB`
 }
 
 type Segment =
@@ -182,8 +263,92 @@ export function TerminalChatCompanion({
 
   const [input, setInput] = useState('')
   const [sending, setSending] = useState(false)
+  const [pendingAttachments, setPendingAttachments] = useState<
+    Array<TerminalChatAttachment>
+  >([])
+  const [attachError, setAttachError] = useState<string | null>(null)
+  const [isDraggingFiles, setIsDraggingFiles] = useState(false)
   const scrollRef = useRef<HTMLDivElement>(null)
   const abortRef = useRef<AbortController | null>(null)
+  const fileInputRef = useRef<HTMLInputElement>(null)
+  const dragDepthRef = useRef(0)
+
+  const addFiles = useCallback(async function addFiles(files: Array<File>) {
+    if (files.length === 0) return
+    setAttachError(null)
+    const additions: Array<TerminalChatAttachment> = []
+    const errors: Array<string> = []
+    const remaining =
+      MAX_ATTACHMENTS_PER_MESSAGE - pendingAttachments.length
+    for (const file of files.slice(0, remaining)) {
+      const result = await fileToAttachment(file)
+      if ('error' in result) errors.push(result.error)
+      else additions.push(result)
+    }
+    if (files.length > remaining) {
+      errors.push(
+        `(${files.length - remaining} file(s) skipped — max ${MAX_ATTACHMENTS_PER_MESSAGE} per message)`,
+      )
+    }
+    if (additions.length > 0) {
+      setPendingAttachments((prev) => [...prev, ...additions])
+    }
+    if (errors.length > 0) setAttachError(errors.join('; '))
+  }, [pendingAttachments.length])
+
+  const removeAttachment = useCallback(function removeAttachment(id: string) {
+    setPendingAttachments((prev) => prev.filter((a) => a.id !== id))
+  }, [])
+
+  const handleFilePick = useCallback(
+    function handleFilePick(event: React.ChangeEvent<HTMLInputElement>) {
+      const files = Array.from(event.target.files ?? [])
+      void addFiles(files)
+      // Reset so the same file can be re-selected after removal.
+      event.target.value = ''
+    },
+    [addFiles],
+  )
+
+  const handlePaste = useCallback(
+    function handlePaste(event: React.ClipboardEvent<HTMLTextAreaElement>) {
+      const items = Array.from(event.clipboardData.files)
+      if (items.length === 0) return
+      event.preventDefault()
+      void addFiles(items)
+    },
+    [addFiles],
+  )
+
+  const handleDragEnter = useCallback(
+    function handleDragEnter(event: React.DragEvent) {
+      // Only react to file drags, not text or internal element drags.
+      if (!event.dataTransfer.types.includes('Files')) return
+      dragDepthRef.current += 1
+      if (dragDepthRef.current === 1) setIsDraggingFiles(true)
+    },
+    [],
+  )
+  const handleDragLeave = useCallback(function handleDragLeave() {
+    dragDepthRef.current = Math.max(0, dragDepthRef.current - 1)
+    if (dragDepthRef.current === 0) setIsDraggingFiles(false)
+  }, [])
+  const handleDragOver = useCallback(function handleDragOver(
+    event: React.DragEvent,
+  ) {
+    if (event.dataTransfer.types.includes('Files')) event.preventDefault()
+  }, [])
+  const handleDrop = useCallback(
+    function handleDrop(event: React.DragEvent) {
+      if (!event.dataTransfer.types.includes('Files')) return
+      event.preventDefault()
+      dragDepthRef.current = 0
+      setIsDraggingFiles(false)
+      const files = Array.from(event.dataTransfer.files)
+      void addFiles(files)
+    },
+    [addFiles],
+  )
 
   // Auto-scroll to bottom on new content.
   useEffect(
@@ -205,14 +370,19 @@ export function TerminalChatCompanion({
   const send = useCallback(
     async function send(prompt: string) {
       const trimmed = prompt.trim()
-      if (!trimmed || sending) return
+      const attachmentsToSend = pendingAttachments
+      if ((!trimmed && attachmentsToSend.length === 0) || sending) return
       setSending(true)
       setInput('')
+      setPendingAttachments([])
+      setAttachError(null)
 
       const userMsg: TerminalChatMessage = {
         id: crypto.randomUUID(),
         role: 'user',
         content: trimmed,
+        attachments:
+          attachmentsToSend.length > 0 ? attachmentsToSend : undefined,
       }
       const assistantMsg: TerminalChatMessage = {
         id: crypto.randomUUID(),
@@ -226,13 +396,43 @@ export function TerminalChatCompanion({
       const controller = new AbortController()
       abortRef.current = controller
 
+      // Build the API-ready history. Text-file attachments get inlined into
+      // the message body inside <file> tags so the model treats them as
+      // verbatim content. Image attachments turn the user message into a
+      // multi-part array — the server routes that to a vision-capable
+      // model (Xiaomi omni).
       const allMessages = useTerminalPanelStore
         .getState()
-        .chatMessages.filter(function notEmpty(m) {
-          return m.content.trim().length > 0
+        .chatMessages.filter(function nonEmpty(m) {
+          return m.content.trim().length > 0 || (m.attachments?.length ?? 0) > 0
         })
         .map(function toApiShape(m) {
-          return { role: m.role, content: m.content }
+          if (m.role !== 'user' || !m.attachments || m.attachments.length === 0) {
+            return { role: m.role, content: m.content }
+          }
+          const textAttachments = m.attachments.filter(
+            (a) => a.kind === 'text',
+          )
+          const imageAttachments = m.attachments.filter(
+            (a) => a.kind === 'image',
+          )
+          let textBody = m.content
+          for (const a of textAttachments) {
+            textBody += `\n\n<file name="${a.name.replace(/"/g, '&quot;')}" type="${a.contentType}">\n${a.payload}\n</file>`
+          }
+          if (imageAttachments.length === 0) {
+            return { role: m.role, content: textBody }
+          }
+          const parts: Array<
+            { type: 'text'; text: string } | { type: 'image_url'; image_url: { url: string } }
+          > = [
+            { type: 'text', text: textBody || '(see attached image)' },
+            ...imageAttachments.map((a) => ({
+              type: 'image_url' as const,
+              image_url: { url: a.payload },
+            })),
+          ]
+          return { role: m.role, content: parts }
         })
 
       try {
@@ -328,7 +528,18 @@ export function TerminalChatCompanion({
   )
 
   return (
-    <div className="flex h-full min-h-0 flex-col bg-zinc-950 text-zinc-200">
+    <div
+      className="relative flex h-full min-h-0 flex-col bg-zinc-950 text-zinc-200"
+      onDragEnter={handleDragEnter}
+      onDragLeave={handleDragLeave}
+      onDragOver={handleDragOver}
+      onDrop={handleDrop}
+    >
+      {isDraggingFiles ? (
+        <div className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center rounded-xl border-2 border-dashed border-teal-400/70 bg-teal-500/10 text-sm font-medium text-teal-200">
+          Drop file(s) to attach
+        </div>
+      ) : null}
       <div className="flex h-9 shrink-0 items-center justify-between border-b border-zinc-800/70 bg-zinc-900/80 px-3 text-[11px] tracking-wide text-zinc-400">
         <div className="flex items-center gap-2">
           <span className="size-1.5 rounded-full bg-teal-400/90 shadow-[0_0_6px] shadow-teal-400/60" />
@@ -395,8 +606,42 @@ export function TerminalChatCompanion({
                     )}
                   >
                     {isUser ? (
-                      <div className="whitespace-pre-wrap text-[13px] leading-relaxed">
-                        {message.content}
+                      <div className="space-y-2">
+                        {message.content ? (
+                          <div className="whitespace-pre-wrap text-[13px] leading-relaxed">
+                            {message.content}
+                          </div>
+                        ) : null}
+                        {message.attachments && message.attachments.length > 0 ? (
+                          <div className="flex flex-wrap gap-1.5">
+                            {message.attachments.map(function renderAttachment(a) {
+                              if (a.kind === 'image') {
+                                return (
+                                  <img
+                                    key={a.id}
+                                    src={a.payload}
+                                    alt={a.name}
+                                    className="max-h-32 max-w-full rounded border border-zinc-700/60 object-cover"
+                                  />
+                                )
+                              }
+                              return (
+                                <span
+                                  key={a.id}
+                                  className="inline-flex items-center gap-1 rounded-md bg-zinc-900/60 px-2 py-1 text-[11px] text-zinc-300 ring-1 ring-zinc-700/60"
+                                  title={`${a.name} · ${formatBytes(a.size)}`}
+                                >
+                                  <HugeiconsIcon
+                                    icon={File01Icon}
+                                    size={12}
+                                    strokeWidth={1.5}
+                                  />
+                                  {a.name}
+                                </span>
+                              )
+                            })}
+                          </div>
+                        ) : null}
                       </div>
                     ) : (
                       <MessageBody
@@ -416,12 +661,82 @@ export function TerminalChatCompanion({
         onSubmit={handleSubmit}
         className="shrink-0 border-t border-zinc-800/70 bg-zinc-900/40 p-2"
       >
+        {pendingAttachments.length > 0 ? (
+          <div className="mb-1.5 flex flex-wrap gap-1.5">
+            {pendingAttachments.map(function renderChip(a) {
+              return (
+                <span
+                  key={a.id}
+                  className="group inline-flex items-center gap-1.5 rounded-md bg-zinc-800 px-2 py-1 text-[11px] text-zinc-300 ring-1 ring-zinc-700"
+                >
+                  {a.kind === 'image' ? (
+                    <img
+                      src={a.payload}
+                      alt=""
+                      className="size-5 rounded-sm object-cover"
+                    />
+                  ) : (
+                    <HugeiconsIcon
+                      icon={File01Icon}
+                      size={12}
+                      strokeWidth={1.5}
+                      className="text-zinc-400"
+                    />
+                  )}
+                  <span className="max-w-[120px] truncate">{a.name}</span>
+                  <span className="text-zinc-500">{formatBytes(a.size)}</span>
+                  <button
+                    type="button"
+                    onClick={() => removeAttachment(a.id)}
+                    className="rounded p-0.5 text-zinc-500 hover:bg-zinc-700 hover:text-zinc-100"
+                    aria-label={`Remove ${a.name}`}
+                  >
+                    <HugeiconsIcon
+                      icon={Cancel01Icon}
+                      size={10}
+                      strokeWidth={2}
+                    />
+                  </button>
+                </span>
+              )
+            })}
+          </div>
+        ) : null}
+        {attachError ? (
+          <div className="mb-1.5 text-[11px] text-rose-400">{attachError}</div>
+        ) : null}
         <div className="flex items-end gap-1.5 rounded-lg border border-zinc-700/80 bg-zinc-900 px-2 py-1.5 focus-within:border-teal-500/60">
+          <button
+            type="button"
+            onClick={() => fileInputRef.current?.click()}
+            disabled={
+              sending ||
+              pendingAttachments.length >= MAX_ATTACHMENTS_PER_MESSAGE
+            }
+            className="flex size-7 shrink-0 items-center justify-center rounded-md text-zinc-400 hover:bg-zinc-800 hover:text-zinc-200 disabled:cursor-not-allowed disabled:opacity-30"
+            aria-label="Attach files"
+            title="Attach text or image (up to 5 MB each)"
+          >
+            <HugeiconsIcon
+              icon={Attachment01Icon}
+              size={14}
+              strokeWidth={1.5}
+            />
+          </button>
+          <input
+            ref={fileInputRef}
+            type="file"
+            multiple
+            accept="image/*,text/*,.json,.md,.yaml,.yml,.toml,.csv,.tsv,.log,.sh,.bash,.zsh,.fish,.js,.mjs,.cjs,.jsx,.ts,.tsx,.py,.rb,.go,.rs,.c,.h,.cpp,.hpp,.java,.kt,.swift,.php,.sql,.html,.css,.scss,.less,.env,.gitignore,.dockerfile,.conf,.ini,.xml"
+            onChange={handleFilePick}
+            className="hidden"
+          />
           <textarea
             value={input}
             onChange={(e) => setInput(e.target.value)}
             onKeyDown={handleKeyDown}
-            placeholder="Ask anything…"
+            onPaste={handlePaste}
+            placeholder="Ask anything (paste / drop files to attach)…"
             rows={1}
             disabled={sending}
             className="flex-1 resize-none bg-transparent text-[13px] text-zinc-100 placeholder:text-zinc-600 focus:outline-none disabled:opacity-50"
@@ -429,7 +744,9 @@ export function TerminalChatCompanion({
           />
           <button
             type="submit"
-            disabled={sending || !input.trim()}
+            disabled={
+              sending || (!input.trim() && pendingAttachments.length === 0)
+            }
             className="flex size-7 shrink-0 items-center justify-center rounded-md bg-teal-500/15 text-teal-300 hover:bg-teal-500/25 disabled:cursor-not-allowed disabled:opacity-30"
             aria-label="Send"
           >

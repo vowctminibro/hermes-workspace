@@ -15,12 +15,26 @@ export type TerminalCursorStyle = 'block' | 'bar' | 'underline'
 
 export type TerminalChatRole = 'user' | 'assistant'
 
+export type TerminalChatAttachmentKind = 'image' | 'text'
+
+export type TerminalChatAttachment = {
+  id: string
+  kind: TerminalChatAttachmentKind
+  name: string
+  /** MIME type sniffed from the File or the data URL header. */
+  contentType: string
+  size: number
+  /** For images: a data: URL. For text: the raw text content (no encoding). */
+  payload: string
+}
+
 export type TerminalChatMessage = {
   id: string
   role: TerminalChatRole
   content: string
   /** True while the assistant message is still streaming chunks in. */
   pending?: boolean
+  attachments?: Array<TerminalChatAttachment>
 }
 
 export type TerminalTab = {

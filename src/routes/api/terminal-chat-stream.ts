@@ -63,7 +63,16 @@ function ensureHermesEnvLoaded(): void {
   }
 }
 
-type ChatMessage = { role: string; content: string }
+type ContentPart =
+  | { type: 'text'; text: string }
+  | { type: 'image_url'; image_url: { url: string } }
+
+type ChatMessage = { role: string; content: string | Array<ContentPart> }
+
+function messageHasImage(msg: ChatMessage): boolean {
+  if (typeof msg.content === 'string') return false
+  return msg.content.some((part) => part.type === 'image_url')
+}
 
 const SYSTEM_PROMPT = [
   'You are a concise terminal companion embedded next to the user’s shell.',
@@ -78,6 +87,27 @@ const SYSTEM_PROMPT = [
 const MAX_HISTORY_MESSAGES = 24
 const MAX_TERMINAL_CONTEXT_BYTES = 4000
 
+function readContentParts(value: unknown): Array<ContentPart> | null {
+  if (!Array.isArray(value)) return null
+  const parts: Array<ContentPart> = []
+  for (const part of value) {
+    if (!part || typeof part !== 'object') continue
+    const record = part as Record<string, unknown>
+    if (record.type === 'text' && typeof record.text === 'string') {
+      parts.push({ type: 'text', text: record.text })
+    } else if (record.type === 'image_url') {
+      const imageUrl = record.image_url as
+        | { url?: unknown }
+        | null
+        | undefined
+      const url =
+        imageUrl && typeof imageUrl.url === 'string' ? imageUrl.url : ''
+      if (url) parts.push({ type: 'image_url', image_url: { url } })
+    }
+  }
+  return parts.length > 0 ? parts : null
+}
+
 function readMessages(value: unknown): Array<ChatMessage> {
   if (!Array.isArray(value)) return []
   const out: Array<ChatMessage> = []
@@ -88,10 +118,18 @@ function readMessages(value: unknown): Array<ChatMessage> {
       typeof record.role === 'string' && record.role.trim()
         ? record.role.trim()
         : ''
-    const content = typeof record.content === 'string' ? record.content : ''
-    if (!role || !content) continue
-    if (role !== 'user' && role !== 'assistant' && role !== 'system') continue
-    out.push({ role, content })
+    if (!role || (role !== 'user' && role !== 'assistant' && role !== 'system'))
+      continue
+
+    if (typeof record.content === 'string' && record.content) {
+      out.push({ role, content: record.content })
+      continue
+    }
+    const parts = readContentParts(record.content)
+    if (parts) {
+      out.push({ role, content: parts })
+      continue
+    }
   }
   return out.slice(-MAX_HISTORY_MESSAGES)
 }
@@ -154,27 +192,54 @@ type ProviderConfig = {
   model: string
 }
 
-function pickProvider(): ProviderConfig | null {
-  const minimaxKey = process.env.MINIMAX_API_KEY
-  if (minimaxKey) {
-    return {
-      baseUrl: (process.env.MINIMAX_BASE_URL || 'https://api.minimax.io/v1')
-        .replace(/\/+$/, ''),
-      apiKey: minimaxKey,
-      model: process.env.MINIMAX_MODEL || 'MiniMax-M2.7',
-    }
+function xiaomiVision(): ProviderConfig | null {
+  const key = process.env.XIAOMI_API_KEY
+  if (!key) return null
+  return {
+    baseUrl: (
+      process.env.XIAOMI_BASE_URL || 'https://token-plan-sgp.xiaomimimo.com/v1'
+    ).replace(/\/+$/, ''),
+    apiKey: key,
+    model: process.env.XIAOMI_VISION_MODEL || 'mimo-v2-omni',
   }
-  const xiaomiKey = process.env.XIAOMI_API_KEY
-  if (xiaomiKey) {
-    return {
-      baseUrl: (
-        process.env.XIAOMI_BASE_URL || 'https://token-plan-sgp.xiaomimimo.com/v1'
-      ).replace(/\/+$/, ''),
-      apiKey: xiaomiKey,
-      model: process.env.XIAOMI_MODEL || 'mimo-v2-pro',
-    }
+}
+
+function minimaxText(): ProviderConfig | null {
+  const key = process.env.MINIMAX_API_KEY
+  if (!key) return null
+  return {
+    baseUrl: (process.env.MINIMAX_BASE_URL || 'https://api.minimax.io/v1')
+      .replace(/\/+$/, ''),
+    apiKey: key,
+    model: process.env.MINIMAX_MODEL || 'MiniMax-M2.7',
   }
-  return null
+}
+
+function xiaomiText(): ProviderConfig | null {
+  const key = process.env.XIAOMI_API_KEY
+  if (!key) return null
+  return {
+    baseUrl: (
+      process.env.XIAOMI_BASE_URL || 'https://token-plan-sgp.xiaomimimo.com/v1'
+    ).replace(/\/+$/, ''),
+    apiKey: key,
+    model: process.env.XIAOMI_MODEL || 'mimo-v2-pro',
+  }
+}
+
+/**
+ * Pick a provider based on what's actually in the request: any image
+ * attachment forces the vision-capable Xiaomi omni model (MiniMax-M2.x is
+ * text-only and silently drops images). Plain text messages prefer
+ * MiniMax — it's the user's primary, faster, and doesn't burn the
+ * limited Xiaomi quota window.
+ */
+function pickProvider(messages: Array<ChatMessage>): ProviderConfig | null {
+  const needsVision = messages.some(messageHasImage)
+  if (needsVision) {
+    return xiaomiVision() ?? minimaxText() ?? xiaomiText()
+  }
+  return minimaxText() ?? xiaomiText()
 }
 
 export const Route = createFileRoute('/api/terminal-chat-stream')({
@@ -195,17 +260,6 @@ export const Route = createFileRoute('/api/terminal-chat-stream')({
         }
 
         ensureHermesEnvLoaded()
-        const provider = pickProvider()
-        if (!provider) {
-          return new Response(
-            JSON.stringify({
-              ok: false,
-              error:
-                'No model provider configured. Set MINIMAX_API_KEY or XIAOMI_API_KEY in ~/.hermes/.env.',
-            }),
-            { status: 503, headers: { 'Content-Type': 'application/json' } },
-          )
-        }
 
         const body = (await request.json().catch(() => ({}))) as Record<
           string,
@@ -216,6 +270,18 @@ export const Route = createFileRoute('/api/terminal-chat-stream')({
           return new Response(
             JSON.stringify({ ok: false, error: 'messages required' }),
             { status: 400, headers: { 'Content-Type': 'application/json' } },
+          )
+        }
+
+        const provider = pickProvider(messages)
+        if (!provider) {
+          return new Response(
+            JSON.stringify({
+              ok: false,
+              error:
+                'No model provider configured. Set MINIMAX_API_KEY or XIAOMI_API_KEY in ~/.hermes/.env.',
+            }),
+            { status: 503, headers: { 'Content-Type': 'application/json' } },
           )
         }
 

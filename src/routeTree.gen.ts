@@ -17,6 +17,7 @@ import { Route as ProfilesRouteImport } from './routes/profiles'
 import { Route as OperationsRouteImport } from './routes/operations'
 import { Route as MemoryRouteImport } from './routes/memory'
 import { Route as JobsRouteImport } from './routes/jobs'
+import { Route as HubRouteImport } from './routes/hub'
 import { Route as FilesRouteImport } from './routes/files'
 import { Route as DashboardRouteImport } from './routes/dashboard'
 import { Route as ConductorRouteImport } from './routes/conductor'
@@ -33,6 +34,7 @@ import { Route as ApiTerminalResizeRouteImport } from './routes/api/terminal-res
 import { Route as ApiTerminalInputRouteImport } from './routes/api/terminal-input'
 import { Route as ApiTerminalCloseRouteImport } from './routes/api/terminal-close'
 import { Route as ApiTerminalChatStreamRouteImport } from './routes/api/terminal-chat-stream'
+import { Route as ApiSystemOverviewRouteImport } from './routes/api/system-overview'
 import { Route as ApiStartHermesRouteImport } from './routes/api/start-hermes'
 import { Route as ApiStartAgentRouteImport } from './routes/api/start-agent'
 import { Route as ApiSkillsRouteImport } from './routes/api/skills'
@@ -48,6 +50,7 @@ import { Route as ApiPathsRouteImport } from './routes/api/paths'
 import { Route as ApiModelsRouteImport } from './routes/api/models'
 import { Route as ApiMemoryRouteImport } from './routes/api/memory'
 import { Route as ApiLocalProvidersRouteImport } from './routes/api/local-providers'
+import { Route as ApiHubConfigRouteImport } from './routes/api/hub-config'
 import { Route as ApiHistoryRouteImport } from './routes/api/history'
 import { Route as ApiHermesTasksAssigneesRouteImport } from './routes/api/hermes-tasks-assignees'
 import { Route as ApiHermesTasksRouteImport } from './routes/api/hermes-tasks'
@@ -137,6 +140,11 @@ const JobsRoute = JobsRouteImport.update({
   path: '/jobs',
   getParentRoute: () => rootRouteImport,
 } as any)
+const HubRoute = HubRouteImport.update({
+  id: '/hub',
+  path: '/hub',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const FilesRoute = FilesRouteImport.update({
   id: '/files',
   path: '/files',
@@ -217,6 +225,11 @@ const ApiTerminalChatStreamRoute = ApiTerminalChatStreamRouteImport.update({
   path: '/api/terminal-chat-stream',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiSystemOverviewRoute = ApiSystemOverviewRouteImport.update({
+  id: '/api/system-overview',
+  path: '/api/system-overview',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiStartHermesRoute = ApiStartHermesRouteImport.update({
   id: '/api/start-hermes',
   path: '/api/start-hermes',
@@ -290,6 +303,11 @@ const ApiMemoryRoute = ApiMemoryRouteImport.update({
 const ApiLocalProvidersRoute = ApiLocalProvidersRouteImport.update({
   id: '/api/local-providers',
   path: '/api/local-providers',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiHubConfigRoute = ApiHubConfigRouteImport.update({
+  id: '/api/hub-config',
+  path: '/api/hub-config',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ApiHistoryRoute = ApiHistoryRouteImport.update({
@@ -541,6 +559,7 @@ export interface FileRoutesByFullPath {
   '/conductor': typeof ConductorRoute
   '/dashboard': typeof DashboardRoute
   '/files': typeof FilesRoute
+  '/hub': typeof HubRoute
   '/jobs': typeof JobsRoute
   '/memory': typeof MemoryRoute
   '/operations': typeof OperationsRoute
@@ -565,6 +584,7 @@ export interface FileRoutesByFullPath {
   '/api/hermes-tasks': typeof ApiHermesTasksRouteWithChildren
   '/api/hermes-tasks-assignees': typeof ApiHermesTasksAssigneesRoute
   '/api/history': typeof ApiHistoryRoute
+  '/api/hub-config': typeof ApiHubConfigRoute
   '/api/local-providers': typeof ApiLocalProvidersRoute
   '/api/memory': typeof ApiMemoryRouteWithChildren
   '/api/models': typeof ApiModelsRoute
@@ -580,6 +600,7 @@ export interface FileRoutesByFullPath {
   '/api/skills': typeof ApiSkillsRouteWithChildren
   '/api/start-agent': typeof ApiStartAgentRoute
   '/api/start-hermes': typeof ApiStartHermesRoute
+  '/api/system-overview': typeof ApiSystemOverviewRoute
   '/api/terminal-chat-stream': typeof ApiTerminalChatStreamRoute
   '/api/terminal-close': typeof ApiTerminalCloseRoute
   '/api/terminal-input': typeof ApiTerminalInputRoute
@@ -630,6 +651,7 @@ export interface FileRoutesByTo {
   '/conductor': typeof ConductorRoute
   '/dashboard': typeof DashboardRoute
   '/files': typeof FilesRoute
+  '/hub': typeof HubRoute
   '/jobs': typeof JobsRoute
   '/memory': typeof MemoryRoute
   '/operations': typeof OperationsRoute
@@ -653,6 +675,7 @@ export interface FileRoutesByTo {
   '/api/hermes-tasks': typeof ApiHermesTasksRouteWithChildren
   '/api/hermes-tasks-assignees': typeof ApiHermesTasksAssigneesRoute
   '/api/history': typeof ApiHistoryRoute
+  '/api/hub-config': typeof ApiHubConfigRoute
   '/api/local-providers': typeof ApiLocalProvidersRoute
   '/api/memory': typeof ApiMemoryRouteWithChildren
   '/api/models': typeof ApiModelsRoute
@@ -668,6 +691,7 @@ export interface FileRoutesByTo {
   '/api/skills': typeof ApiSkillsRouteWithChildren
   '/api/start-agent': typeof ApiStartAgentRoute
   '/api/start-hermes': typeof ApiStartHermesRoute
+  '/api/system-overview': typeof ApiSystemOverviewRoute
   '/api/terminal-chat-stream': typeof ApiTerminalChatStreamRoute
   '/api/terminal-close': typeof ApiTerminalCloseRoute
   '/api/terminal-input': typeof ApiTerminalInputRoute
@@ -719,6 +743,7 @@ export interface FileRoutesById {
   '/conductor': typeof ConductorRoute
   '/dashboard': typeof DashboardRoute
   '/files': typeof FilesRoute
+  '/hub': typeof HubRoute
   '/jobs': typeof JobsRoute
   '/memory': typeof MemoryRoute
   '/operations': typeof OperationsRoute
@@ -743,6 +768,7 @@ export interface FileRoutesById {
   '/api/hermes-tasks': typeof ApiHermesTasksRouteWithChildren
   '/api/hermes-tasks-assignees': typeof ApiHermesTasksAssigneesRoute
   '/api/history': typeof ApiHistoryRoute
+  '/api/hub-config': typeof ApiHubConfigRoute
   '/api/local-providers': typeof ApiLocalProvidersRoute
   '/api/memory': typeof ApiMemoryRouteWithChildren
   '/api/models': typeof ApiModelsRoute
@@ -758,6 +784,7 @@ export interface FileRoutesById {
   '/api/skills': typeof ApiSkillsRouteWithChildren
   '/api/start-agent': typeof ApiStartAgentRoute
   '/api/start-hermes': typeof ApiStartHermesRoute
+  '/api/system-overview': typeof ApiSystemOverviewRoute
   '/api/terminal-chat-stream': typeof ApiTerminalChatStreamRoute
   '/api/terminal-close': typeof ApiTerminalCloseRoute
   '/api/terminal-input': typeof ApiTerminalInputRoute
@@ -810,6 +837,7 @@ export interface FileRouteTypes {
     | '/conductor'
     | '/dashboard'
     | '/files'
+    | '/hub'
     | '/jobs'
     | '/memory'
     | '/operations'
@@ -834,6 +862,7 @@ export interface FileRouteTypes {
     | '/api/hermes-tasks'
     | '/api/hermes-tasks-assignees'
     | '/api/history'
+    | '/api/hub-config'
     | '/api/local-providers'
     | '/api/memory'
     | '/api/models'
@@ -849,6 +878,7 @@ export interface FileRouteTypes {
     | '/api/skills'
     | '/api/start-agent'
     | '/api/start-hermes'
+    | '/api/system-overview'
     | '/api/terminal-chat-stream'
     | '/api/terminal-close'
     | '/api/terminal-input'
@@ -899,6 +929,7 @@ export interface FileRouteTypes {
     | '/conductor'
     | '/dashboard'
     | '/files'
+    | '/hub'
     | '/jobs'
     | '/memory'
     | '/operations'
@@ -922,6 +953,7 @@ export interface FileRouteTypes {
     | '/api/hermes-tasks'
     | '/api/hermes-tasks-assignees'
     | '/api/history'
+    | '/api/hub-config'
     | '/api/local-providers'
     | '/api/memory'
     | '/api/models'
@@ -937,6 +969,7 @@ export interface FileRouteTypes {
     | '/api/skills'
     | '/api/start-agent'
     | '/api/start-hermes'
+    | '/api/system-overview'
     | '/api/terminal-chat-stream'
     | '/api/terminal-close'
     | '/api/terminal-input'
@@ -987,6 +1020,7 @@ export interface FileRouteTypes {
     | '/conductor'
     | '/dashboard'
     | '/files'
+    | '/hub'
     | '/jobs'
     | '/memory'
     | '/operations'
@@ -1011,6 +1045,7 @@ export interface FileRouteTypes {
     | '/api/hermes-tasks'
     | '/api/hermes-tasks-assignees'
     | '/api/history'
+    | '/api/hub-config'
     | '/api/local-providers'
     | '/api/memory'
     | '/api/models'
@@ -1026,6 +1061,7 @@ export interface FileRouteTypes {
     | '/api/skills'
     | '/api/start-agent'
     | '/api/start-hermes'
+    | '/api/system-overview'
     | '/api/terminal-chat-stream'
     | '/api/terminal-close'
     | '/api/terminal-input'
@@ -1077,6 +1113,7 @@ export interface RootRouteChildren {
   ConductorRoute: typeof ConductorRoute
   DashboardRoute: typeof DashboardRoute
   FilesRoute: typeof FilesRoute
+  HubRoute: typeof HubRoute
   JobsRoute: typeof JobsRoute
   MemoryRoute: typeof MemoryRoute
   OperationsRoute: typeof OperationsRoute
@@ -1101,6 +1138,7 @@ export interface RootRouteChildren {
   ApiHermesTasksRoute: typeof ApiHermesTasksRouteWithChildren
   ApiHermesTasksAssigneesRoute: typeof ApiHermesTasksAssigneesRoute
   ApiHistoryRoute: typeof ApiHistoryRoute
+  ApiHubConfigRoute: typeof ApiHubConfigRoute
   ApiLocalProvidersRoute: typeof ApiLocalProvidersRoute
   ApiMemoryRoute: typeof ApiMemoryRouteWithChildren
   ApiModelsRoute: typeof ApiModelsRoute
@@ -1116,6 +1154,7 @@ export interface RootRouteChildren {
   ApiSkillsRoute: typeof ApiSkillsRouteWithChildren
   ApiStartAgentRoute: typeof ApiStartAgentRoute
   ApiStartHermesRoute: typeof ApiStartHermesRoute
+  ApiSystemOverviewRoute: typeof ApiSystemOverviewRoute
   ApiTerminalChatStreamRoute: typeof ApiTerminalChatStreamRoute
   ApiTerminalCloseRoute: typeof ApiTerminalCloseRoute
   ApiTerminalInputRoute: typeof ApiTerminalInputRoute
@@ -1201,6 +1240,13 @@ declare module '@tanstack/react-router' {
       path: '/jobs'
       fullPath: '/jobs'
       preLoaderRoute: typeof JobsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/hub': {
+      id: '/hub'
+      path: '/hub'
+      fullPath: '/hub'
+      preLoaderRoute: typeof HubRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/files': {
@@ -1315,6 +1361,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiTerminalChatStreamRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/system-overview': {
+      id: '/api/system-overview'
+      path: '/api/system-overview'
+      fullPath: '/api/system-overview'
+      preLoaderRoute: typeof ApiSystemOverviewRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/start-hermes': {
       id: '/api/start-hermes'
       path: '/api/start-hermes'
@@ -1418,6 +1471,13 @@ declare module '@tanstack/react-router' {
       path: '/api/local-providers'
       fullPath: '/api/local-providers'
       preLoaderRoute: typeof ApiLocalProvidersRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/hub-config': {
+      id: '/api/hub-config'
+      path: '/api/hub-config'
+      fullPath: '/api/hub-config'
+      preLoaderRoute: typeof ApiHubConfigRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/api/history': {
@@ -1857,6 +1917,7 @@ const rootRouteChildren: RootRouteChildren = {
   ConductorRoute: ConductorRoute,
   DashboardRoute: DashboardRoute,
   FilesRoute: FilesRoute,
+  HubRoute: HubRoute,
   JobsRoute: JobsRoute,
   MemoryRoute: MemoryRoute,
   OperationsRoute: OperationsRoute,
@@ -1881,6 +1942,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiHermesTasksRoute: ApiHermesTasksRouteWithChildren,
   ApiHermesTasksAssigneesRoute: ApiHermesTasksAssigneesRoute,
   ApiHistoryRoute: ApiHistoryRoute,
+  ApiHubConfigRoute: ApiHubConfigRoute,
   ApiLocalProvidersRoute: ApiLocalProvidersRoute,
   ApiMemoryRoute: ApiMemoryRouteWithChildren,
   ApiModelsRoute: ApiModelsRoute,
@@ -1896,6 +1958,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiSkillsRoute: ApiSkillsRouteWithChildren,
   ApiStartAgentRoute: ApiStartAgentRoute,
   ApiStartHermesRoute: ApiStartHermesRoute,
+  ApiSystemOverviewRoute: ApiSystemOverviewRoute,
   ApiTerminalChatStreamRoute: ApiTerminalChatStreamRoute,
   ApiTerminalCloseRoute: ApiTerminalCloseRoute,
   ApiTerminalInputRoute: ApiTerminalInputRoute,

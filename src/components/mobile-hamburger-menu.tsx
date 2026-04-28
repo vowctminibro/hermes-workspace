@@ -39,6 +39,13 @@ const NAV_ITEMS = [
     match: (p: string) => p.startsWith('/dashboard'),
   },
   {
+    id: 'hub',
+    label: 'Hub',
+    icon: Rocket01Icon,
+    to: '/hub',
+    match: (p: string) => p.startsWith('/hub'),
+  },
+  {
     id: 'terminal',
     label: 'Terminal',
     icon: CommandLineIcon,

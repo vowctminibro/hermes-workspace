@@ -753,6 +753,7 @@ function ChatSidebarComponent({
   }
 
   const isDashboardActive = pathname === '/dashboard'
+  const isHubActive = pathname.startsWith('/hub')
 
   const mainItems: Array<NavItemDef> = [
     {
@@ -761,6 +762,13 @@ function ChatSidebarComponent({
       icon: DashboardSquare01Icon,
       label: t('nav.dashboard'),
       active: isDashboardActive,
+    },
+    {
+      kind: 'link',
+      to: '/hub',
+      icon: Rocket01Icon,
+      label: 'Hub',
+      active: isHubActive,
     },
     {
       kind: 'link',

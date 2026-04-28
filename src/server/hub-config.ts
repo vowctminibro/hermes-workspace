@@ -1,0 +1,135 @@
+/**
+ * Read / write the user's Hermes Hub config at ~/.hermes/hub.yaml.
+ *
+ * The file is the single source of truth for user-curated widgets
+ * (current focus, identity links, tools, communities, goals, …). Keeping
+ * it as YAML lets the user edit it by hand AND lets the workspace UI
+ * persist inline edits — both write through the same parser.
+ *
+ * `parseDocument` (not `parse`) is used so we can preserve comments and
+ * formatting on round-trip. Inline edits should not erase the helpful
+ * comment scaffold the seed file ships with.
+ */
+import { readFileSync, writeFileSync, existsSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { join } from 'node:path'
+import { parseDocument, isMap, isSeq, type Document } from 'yaml'
+
+export type HubConfigShape = {
+  current_focus?: {
+    title?: string
+    description?: string
+    updated_at?: string
+  }
+  identity?: {
+    display_name?: string
+    bio?: string
+    links?: Array<{ label?: string; url?: string; icon?: string }>
+  }
+  tools?: Array<{ name?: string; category?: string; note?: string }>
+  communities?: Array<{ name?: string; role?: string; url?: string }>
+  goals?: {
+    this_week?: Array<string>
+    long_term?: Array<string>
+  }
+  subscriptions?: Array<{ name?: string; cost?: string; renews?: string }>
+}
+
+function hubConfigPath(): string {
+  const hermesHome = process.env.HERMES_HOME || join(homedir(), '.hermes')
+  return join(hermesHome, 'hub.yaml')
+}
+
+/**
+ * Empty-but-valid scaffold returned when hub.yaml doesn't exist yet.
+ * The widgets all gracefully render placeholders for missing fields.
+ */
+function emptyConfig(): HubConfigShape {
+  return {
+    current_focus: { title: '', description: '', updated_at: '' },
+    identity: { display_name: '', bio: '', links: [] },
+    tools: [],
+    communities: [],
+    goals: { this_week: [], long_term: [] },
+    subscriptions: [],
+  }
+}
+
+export function readHubConfig(): HubConfigShape {
+  const path = hubConfigPath()
+  if (!existsSync(path)) return emptyConfig()
+  try {
+    const raw = readFileSync(path, 'utf8')
+    const doc = parseDocument(raw)
+    const data = doc.toJSON() as HubConfigShape | null
+    return { ...emptyConfig(), ...(data ?? {}) }
+  } catch (err) {
+    console.error('[hub-config] failed to parse', err)
+    return emptyConfig()
+  }
+}
+
+/**
+ * Whitelist of paths the inline-edit endpoint is allowed to touch. We
+ * never let arbitrary keys be overwritten by an HTTP caller — that's
+ * how you let a stray fetch nuke the user's config schema.
+ */
+const EDITABLE_PATHS = new Set([
+  'current_focus.title',
+  'current_focus.description',
+  'identity.display_name',
+  'identity.bio',
+  'goals.this_week',
+  'goals.long_term',
+])
+
+export function isEditablePath(path: string): boolean {
+  return EDITABLE_PATHS.has(path)
+}
+
+/**
+ * Update a single field in hub.yaml while preserving comments and
+ * formatting elsewhere. Bumps `current_focus.updated_at` automatically
+ * when current_focus.* is touched so the widget reflects freshness.
+ */
+export function updateHubField(path: string, value: unknown): HubConfigShape {
+  if (!isEditablePath(path)) {
+    throw new Error(`field not editable: ${path}`)
+  }
+  const filePath = hubConfigPath()
+  const raw = existsSync(filePath) ? readFileSync(filePath, 'utf8') : ''
+  const doc: Document = raw
+    ? parseDocument(raw)
+    : parseDocument('# Hermes Hub config\n')
+
+  const segments = path.split('.')
+  ensureMapPath(doc, segments.slice(0, -1))
+  doc.setIn(segments, value)
+
+  // Auto-touch updated_at when current_focus changes — saves the user
+  // from having to remember.
+  if (path.startsWith('current_focus.') && path !== 'current_focus.updated_at') {
+    const today = new Date().toISOString().slice(0, 10)
+    doc.setIn(['current_focus', 'updated_at'], today)
+  }
+
+  writeFileSync(filePath, doc.toString(), 'utf8')
+  return readHubConfig()
+}
+
+/**
+ * Make sure every intermediate path is a Map (yaml: `key:` block) so
+ * subsequent setIn calls don't blow up on a missing parent.
+ */
+function ensureMapPath(doc: Document, segments: Array<string>): void {
+  for (let i = 0; i < segments.length; i++) {
+    const sub = segments.slice(0, i + 1)
+    const node = doc.getIn(sub)
+    if (node === undefined || node === null) {
+      doc.setIn(sub, {})
+    } else if (!isMap(node) && !isSeq(node)) {
+      // Was a scalar, replace with empty map.
+      doc.setIn(sub, {})
+    }
+  }
+}

@@ -221,6 +221,19 @@ function buildModelMatrix(): Array<ModelEntry> {
       },
       notes: 'Best 05–07 / 23–02 ICT to dodge cluster errors',
     },
+    {
+      id: 'dev-assistant',
+      capability: 'Dev assistant (you, in the terminal)',
+      primary: {
+        provider: 'Anthropic',
+        model: 'Claude Opus 4.7 · 1M ctx',
+        // Always-true marker — we can't probe Anthropic's edge from
+        // here cheaply, and if Vow is reading this dashboard he's
+        // demonstrably reaching Claude Code somehow already.
+        reachable: true,
+      },
+      notes: 'Claude Code CLI — separate from Hermes; runs on your Claude Max plan',
+    },
   ]
 }
 

@@ -1033,7 +1033,11 @@ function ChatSidebarComponent({
           />
         </div>
 
-        {/* Sessions list */}
+        {/* Sessions list — hidden 2026-04-29 at user request. The list of
+            past chat conversations cluttered the sidebar and Vow never
+            navigated through it (he uses URL / new chat instead). To
+            restore, re-render the SidebarSessions block below. */}
+        {/*
         <div
           className={cn(
             'shrink-0 mt-1',
@@ -1067,6 +1071,7 @@ function ChatSidebarComponent({
             )}
           </AnimatePresence>
         </div>
+        */}
       </div>
       {/* end scrollable body */}
 

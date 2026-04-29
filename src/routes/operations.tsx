@@ -1,12 +1,54 @@
 import { createFileRoute } from '@tanstack/react-router'
+import {
+  Activity01Icon,
+  Note01Icon,
+  ReloadIcon,
+  UserGroupIcon,
+} from '@hugeicons/core-free-icons'
 import { usePageTitle } from '@/hooks/use-page-title'
 import { OperationsScreen } from '@/screens/agents/operations-screen'
+import { PageIntro } from '@/components/page-intro'
 
 export const Route = createFileRoute('/operations')({
   ssr: false,
   component: function OperationsRoute() {
     usePageTitle('Operations')
-    return <OperationsScreen />
+    return (
+      <div className="flex h-full min-h-0 flex-col">
+        <div
+          className="shrink-0 border-b px-5 pb-2 pt-5 sm:px-8 sm:pt-7"
+          style={{ borderColor: 'var(--theme-border)' }}
+        >
+          <div className="mx-auto max-w-6xl">
+            <PageIntro
+              icon={UserGroupIcon}
+              title="ดูระบบ Hermes ที่กำลังรันอยู่"
+              purpose="หน้าตรวจสุขภาพระบบ — เห็น process ทั้งหมดที่กำลังทำงาน, RAM/CPU ที่ใช้, และ restart service ที่ค้างได้โดยไม่ต้องเปิด terminal เปิดเมื่อระบบรู้สึกแปลกๆ"
+              useCases={[
+                {
+                  icon: Activity01Icon,
+                  title: 'Hermes ค้าง? ดูที่นี่ก่อน',
+                  body: 'เห็น process ทั้งหมดและ uptime เช็คก่อนว่ามีตัวไหนกินทรัพยากรเกิน ก่อนตัดสินใจ restart',
+                },
+                {
+                  icon: ReloadIcon,
+                  title: 'Restart service ที่งงๆ',
+                  body: 'gateway / dashboard / workspace ค้าง? กด restart ตรงนี้ ไม่ต้องเปิด terminal พิมพ์ launchctl ยาวๆ',
+                },
+                {
+                  icon: Note01Icon,
+                  title: 'ดู log live',
+                  body: 'stdout/stderr ของแต่ละ process แสดงสด — debug ได้ว่าระบบทำอะไรอยู่ช่วงนี้',
+                },
+              ]}
+            />
+          </div>
+        </div>
+        <div className="flex-1 min-h-0 overflow-hidden">
+          <OperationsScreen />
+        </div>
+      </div>
+    )
   },
   errorComponent: function OperationsError({ error }) {
     return (

@@ -2,9 +2,15 @@ import { useCallback, useEffect, useState } from 'react'
 import { Editor } from '@monaco-editor/react'
 import { createFileRoute } from '@tanstack/react-router'
 import { HugeiconsIcon } from '@hugeicons/react'
-import { Folder01Icon } from '@hugeicons/core-free-icons'
+import {
+  BrainIcon,
+  Folder01Icon,
+  PuzzleIcon,
+  Settings01Icon,
+} from '@hugeicons/core-free-icons'
 import { usePageTitle } from '@/hooks/use-page-title'
 import { FileExplorerSidebar } from '@/components/file-explorer'
+import { PageIntro } from '@/components/page-intro'
 import { resolveTheme, useSettings } from '@/hooks/use-settings'
 
 const INITIAL_EDITOR_VALUE = `// Files workspace
@@ -79,8 +85,37 @@ function FilesRoute() {
   }, [])
 
   return (
-    <div className="h-full min-h-0 overflow-hidden bg-surface text-primary-900">
-      <div className="flex h-full min-h-0 overflow-hidden">
+    <div className="flex h-full min-h-0 flex-col bg-surface text-primary-900">
+      <div
+        className="shrink-0 border-b px-5 pb-2 pt-5 sm:px-8 sm:pt-7"
+        style={{ borderColor: 'var(--theme-border)' }}
+      >
+        <div className="mx-auto max-w-6xl">
+          <PageIntro
+            icon={Folder01Icon}
+            title="ไฟล์ทั้งหมดที่ขับเคลื่อน Hermes"
+            purpose="ตำแหน่งกลางสำหรับดู/แก้ทุกไฟล์ที่ Hermes ใช้ — สคริปต์ skill, memory, config, log โดยไม่ต้องเปิด terminal โหลดทุกอย่างใน ~/.hermes/ มาให้แก้ตรงนี้"
+            useCases={[
+              {
+                icon: PuzzleIcon,
+                title: 'แก้ skill ที่เคยสร้าง',
+                body: 'ไฟล์ใน skills/ คือสคริปต์ Hermes ใช้ทำงาน เช่น Twitter posting, music gen เปิดแก้ตรงนี้ได้เลย ไม่ต้องเปิด VS Code',
+              },
+              {
+                icon: BrainIcon,
+                title: 'เพิ่ม memory ให้ Hermes จำ',
+                body: 'สร้างไฟล์ใหม่ใน memories/ Hermes จะอ่านเป็น context ทุกครั้งที่คุย ใช้บันทึกเรื่องสำคัญที่อยากให้จำได้',
+              },
+              {
+                icon: Settings01Icon,
+                title: 'ปรับ config ของระบบ',
+                body: 'config.yaml คุม model หลัก/fallback, persona, จับเวลา cron แก้ที่นี่ ระบบใช้ทันทีโดยไม่ต้อง restart',
+              },
+            ]}
+          />
+        </div>
+      </div>
+      <div className="flex flex-1 min-h-0 overflow-hidden">
         <FileExplorerSidebar
           collapsed={fileExplorerCollapsed}
           onToggle={function onToggleFileExplorer() {

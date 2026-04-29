@@ -40,6 +40,12 @@ export type HubConfigShape = {
     long_term?: Array<string>
   }
   subscriptions?: Array<{ name?: string; cost?: string; renews?: string }>
+  events?: Array<{
+    date?: string
+    time?: string
+    title?: string
+    description?: string
+  }>
 }
 
 function hubConfigPath(): string {
@@ -66,6 +72,7 @@ function emptyConfig(): HubConfigShape {
     communities: [],
     goals: { this_week: [], long_term: [] },
     subscriptions: [],
+    events: [],
   }
 }
 
@@ -99,6 +106,7 @@ type EditableShape =
   | 'work-category-array'
   | 'community-array'
   | 'subscription-array'
+  | 'event-array'
 
 const EDITABLE_PATHS: Record<string, EditableShape> = {
   'current_focus.title': 'string',
@@ -114,6 +122,7 @@ const EDITABLE_PATHS: Record<string, EditableShape> = {
   'goals.this_week': 'string-array',
   'goals.long_term': 'string-array',
   subscriptions: 'subscription-array',
+  events: 'event-array',
 }
 
 export function isEditablePath(path: string): boolean {
@@ -162,6 +171,12 @@ export function validateValueForPath(path: string, value: unknown): boolean {
       return isObjArrayWithKeys(value, [], ['name', 'role', 'url'])
     case 'subscription-array':
       return isObjArrayWithKeys(value, [], ['name', 'cost', 'renews'])
+    case 'event-array':
+      return isObjArrayWithKeys(
+        value,
+        [],
+        ['date', 'time', 'title', 'description'],
+      )
   }
 }
 

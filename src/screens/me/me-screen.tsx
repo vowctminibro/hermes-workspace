@@ -16,6 +16,7 @@ import {
   Add01Icon,
   BubbleChatIcon,
   Building01Icon,
+  Calendar03Icon,
   Cancel01Icon,
   CommandLineIcon,
   CreditCardIcon,
@@ -34,6 +35,12 @@ type ToolRow = { name: string; category: string; note: string }
 type WorkRow = { name: string; description: string; status: string }
 type CommunityRow = { name: string; role: string; url: string }
 type SubscriptionRow = { name: string; cost: string; renews: string }
+type EventRow = {
+  date: string
+  time: string
+  title: string
+  description: string
+}
 
 type HubConfig = {
   current_focus?: { title?: string; description?: string; updated_at?: string }
@@ -53,6 +60,12 @@ type HubConfig = {
   communities?: Array<{ name?: string; role?: string; url?: string }>
   goals?: { this_week?: Array<string>; long_term?: Array<string> }
   subscriptions?: Array<{ name?: string; cost?: string; renews?: string }>
+  events?: Array<{
+    date?: string
+    time?: string
+    title?: string
+    description?: string
+  }>
 }
 
 const REFRESH_INTERVAL_MS = 30_000
@@ -112,6 +125,7 @@ export function MeScreen() {
   const communities = config?.communities ?? []
   const goals = config?.goals ?? {}
   const subscriptions = config?.subscriptions ?? []
+  const events = config?.events ?? []
   const links = identity.links ?? []
 
   return (
@@ -207,6 +221,11 @@ export function MeScreen() {
               rows={subscriptions}
               onUpdate={(rows) => updateField('subscriptions', rows)}
             />
+            <ScheduleCard
+              rows={events}
+              onUpdate={(rows) => updateField('events', rows)}
+              className="lg:col-span-3"
+            />
           </div>
         </div>
       </div>
@@ -216,6 +235,7 @@ export function MeScreen() {
           <MeCompanionPanel
             config={config}
             onClose={() => setCompanionOpen(false)}
+            onApplyEdit={updateField}
           />
         </div>
       ) : null}
@@ -841,6 +861,179 @@ function SubscriptionsCard({
           })}
         </ul>
       )}
+      onUpdate={onUpdate}
+    />
+  )
+}
+
+/**
+ * Friendly relative-day label for an event date string.
+ * Accepts ISO-ish "YYYY-MM-DD" or any Date-parseable form. Anything we
+ * can't parse falls back to the raw string so the user still sees what
+ * they typed instead of "Invalid Date".
+ */
+function relativeDayLabel(dateStr: string): {
+  bucket: 'past' | 'today' | 'tomorrow' | 'soon' | 'later'
+  label: string
+} {
+  const d = new Date(dateStr)
+  if (Number.isNaN(d.getTime())) {
+    return { bucket: 'later', label: dateStr || '—' }
+  }
+  const today = new Date()
+  today.setHours(0, 0, 0, 0)
+  const target = new Date(d)
+  target.setHours(0, 0, 0, 0)
+  const diffDays = Math.round(
+    (target.getTime() - today.getTime()) / (1000 * 60 * 60 * 24),
+  )
+  if (diffDays < 0)
+    return {
+      bucket: 'past',
+      label: target.toLocaleDateString(undefined, {
+        month: 'short',
+        day: 'numeric',
+      }),
+    }
+  if (diffDays === 0) return { bucket: 'today', label: 'Today' }
+  if (diffDays === 1) return { bucket: 'tomorrow', label: 'Tomorrow' }
+  if (diffDays <= 7) {
+    return {
+      bucket: 'soon',
+      label: target.toLocaleDateString(undefined, { weekday: 'long' }),
+    }
+  }
+  return {
+    bucket: 'later',
+    label: target.toLocaleDateString(undefined, {
+      month: 'short',
+      day: 'numeric',
+      year:
+        target.getFullYear() === today.getFullYear() ? undefined : 'numeric',
+    }),
+  }
+}
+
+function ScheduleCard({
+  rows,
+  onUpdate,
+  className,
+}: {
+  rows: HubConfig['events']
+  onUpdate: (rows: Array<EventRow>) => Promise<void>
+  className?: string
+}) {
+  // Sort by date asc (events without a parseable date land at the end)
+  const sorted = useMemo(() => {
+    return [...(rows ?? [])]
+      .map((r) => ({
+        date: r.date ?? '',
+        time: r.time ?? '',
+        title: r.title ?? '',
+        description: r.description ?? '',
+      }))
+      .sort((a, b) => {
+        const ta = Date.parse(a.date)
+        const tb = Date.parse(b.date)
+        if (Number.isNaN(ta) && Number.isNaN(tb)) return 0
+        if (Number.isNaN(ta)) return 1
+        if (Number.isNaN(tb)) return -1
+        return ta - tb
+      })
+  }, [rows])
+
+  return (
+    <ListEditorCard<EventRow>
+      title="Schedule"
+      icon={
+        <HugeiconsIcon icon={Calendar03Icon} size={14} strokeWidth={1.5} />
+      }
+      hint="Manual events you want to remember — meetings, launches, deadlines"
+      rows={sorted}
+      empty="No events yet — add what's coming up this week or month."
+      newRow={() => ({ date: '', time: '', title: '', description: '' })}
+      fields={[
+        { key: 'date', placeholder: 'Date (YYYY-MM-DD)' },
+        { key: 'time', placeholder: 'Time (optional, e.g. 14:00)' },
+        { key: 'title', placeholder: 'Title' },
+        { key: 'description', placeholder: 'Description (optional)' },
+      ]}
+      renderDisplay={(rows) => {
+        // Group by relative bucket for a quick agenda feel.
+        const groups: Record<
+          'past' | 'today' | 'tomorrow' | 'soon' | 'later',
+          Array<EventRow & { dayLabel: string }>
+        > = { past: [], today: [], tomorrow: [], soon: [], later: [] }
+        for (const r of rows) {
+          const { bucket, label } = relativeDayLabel(r.date)
+          groups[bucket].push({ ...r, dayLabel: label })
+        }
+        const order: Array<keyof typeof groups> = [
+          'today',
+          'tomorrow',
+          'soon',
+          'later',
+          'past',
+        ]
+        const HEADER_LABEL: Record<keyof typeof groups, string> = {
+          today: 'Today',
+          tomorrow: 'Tomorrow',
+          soon: 'Next 7 days',
+          later: 'Later',
+          past: 'Past',
+        }
+        const HEADER_TONE: Record<keyof typeof groups, string> = {
+          today: 'text-emerald-300',
+          tomorrow: 'text-amber-300',
+          soon: 'text-amber-100/80',
+          later: 'text-amber-100/50',
+          past: 'text-amber-100/30',
+        }
+        return (
+          <div className="space-y-4">
+            {order
+              .filter((bucket) => groups[bucket].length > 0)
+              .map((bucket) => (
+                <div key={bucket}>
+                  <div
+                    className={cn(
+                      'mb-1.5 text-[10px] font-semibold uppercase tracking-wider',
+                      HEADER_TONE[bucket],
+                    )}
+                  >
+                    {HEADER_LABEL[bucket]}
+                  </div>
+                  <ul className="space-y-1.5">
+                    {groups[bucket].map((r, i) => (
+                      <li
+                        key={`${r.date}-${r.title}-${i}`}
+                        className="flex items-start gap-3 rounded-md bg-black/25 px-3 py-2 text-[13px]"
+                      >
+                        <div className="w-20 shrink-0 text-[11px] tabular-nums text-amber-100/60">
+                          <div>{r.dayLabel}</div>
+                          {r.time ? (
+                            <div className="text-amber-100/40">{r.time}</div>
+                          ) : null}
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <div className="font-medium text-amber-50">
+                            {r.title || '(untitled)'}
+                          </div>
+                          {r.description ? (
+                            <div className="text-[11px] text-amber-100/50">
+                              {r.description}
+                            </div>
+                          ) : null}
+                        </div>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              ))}
+          </div>
+        )
+      }}
+      className={className}
       onUpdate={onUpdate}
     />
   )

@@ -8,14 +8,163 @@
  * Read-only in V1: the model can suggest changes but cannot mutate
  * hub.yaml. Inline editing on widgets is the source of truth.
  */
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { HugeiconsIcon } from '@hugeicons/react'
 import {
   Cancel01Icon,
+  CheckmarkCircle02Icon,
   Delete02Icon,
   Sent02Icon,
+  Tick02Icon,
 } from '@hugeicons/core-free-icons'
 import { cn } from '@/lib/utils'
+
+type UpdateMarker = {
+  path: string
+  value: string
+  raw: string
+}
+
+type Segment =
+  | { kind: 'text'; text: string }
+  | { kind: 'update'; marker: UpdateMarker }
+
+const HUMAN_PATH_LABEL: Record<string, string> = {
+  'current_focus.title': 'Current focus title',
+  'current_focus.description': 'Current focus description',
+  'identity.display_name': 'Display name',
+  'identity.bio': 'Bio',
+  'identity.status': 'Status',
+  'goals.this_week': 'This week’s goals',
+  'goals.long_term': 'Long-term goals',
+}
+
+/**
+ * Parse <update path="…" value="…" /> markers out of an assistant
+ * message. Hides any trailing partial marker (mid-stream) so the user
+ * doesn't see half-typed XML before the closing slash arrives.
+ */
+function parseSegments(content: string): Array<Segment> {
+  const segments: Array<Segment> = []
+  // Path is double-quoted; value can be double-quoted (plain string) or
+  // single-quoted (JSON arrays whose inner quotes are double).
+  const re =
+    /<update\s+path="([^"]+)"\s+value=(?:"([^"]*)"|'([^']*)')\s*\/>/g
+  let lastIdx = 0
+  let match: RegExpExecArray | null = null
+  while ((match = re.exec(content)) !== null) {
+    if (match.index > lastIdx) {
+      segments.push({
+        kind: 'text',
+        text: content.slice(lastIdx, match.index),
+      })
+    }
+    segments.push({
+      kind: 'update',
+      marker: {
+        path: match[1],
+        value: match[2] ?? match[3] ?? '',
+        raw: match[0],
+      },
+    })
+    lastIdx = match.index + match[0].length
+  }
+  if (lastIdx < content.length) {
+    segments.push({ kind: 'text', text: content.slice(lastIdx) })
+  }
+  // Hide partial trailing marker — the user shouldn't see "<update" mid-stream.
+  if (segments.length > 0) {
+    const last = segments[segments.length - 1]
+    if (last.kind === 'text') {
+      const partialIdx = last.text.indexOf('<update')
+      if (partialIdx !== -1) {
+        last.text = last.text.slice(0, partialIdx)
+      }
+    }
+  }
+  return segments
+}
+
+function ApplyCard({
+  marker,
+  onApply,
+}: {
+  marker: UpdateMarker
+  onApply: (path: string, parsedValue: unknown) => Promise<void>
+}) {
+  const [state, setState] = useState<'idle' | 'saving' | 'done' | 'error'>(
+    'idle',
+  )
+  const [error, setError] = useState<string | null>(null)
+  const label = HUMAN_PATH_LABEL[marker.path] ?? marker.path
+
+  // Try to JSON-parse for arrays; fall back to raw string.
+  const parsed = useMemo(() => {
+    const trimmed = marker.value.trim()
+    if (trimmed.startsWith('[') || trimmed.startsWith('{')) {
+      try {
+        return JSON.parse(trimmed) as unknown
+      } catch {
+        return marker.value
+      }
+    }
+    return marker.value
+  }, [marker.value])
+
+  const preview = useMemo(() => {
+    if (Array.isArray(parsed)) {
+      return parsed.map((v) => String(v)).join('\n• ')
+    }
+    return String(parsed)
+  }, [parsed])
+
+  const apply = async () => {
+    setState('saving')
+    setError(null)
+    try {
+      await onApply(marker.path, parsed)
+      setState('done')
+    } catch (err) {
+      setState('error')
+      setError((err as Error).message)
+    }
+  }
+
+  return (
+    <div className="my-2 rounded-lg border border-amber-500/30 bg-amber-500/5 p-3">
+      <div className="mb-1.5 flex items-center justify-between gap-2 text-[11px] uppercase tracking-wider text-amber-200/70">
+        <span>Suggested change · {label}</span>
+        {state === 'done' ? (
+          <span className="inline-flex items-center gap-1 text-emerald-300">
+            <HugeiconsIcon
+              icon={CheckmarkCircle02Icon}
+              size={11}
+              strokeWidth={1.5}
+            />
+            Applied
+          </span>
+        ) : null}
+      </div>
+      <div className="mb-2 max-h-32 overflow-y-auto whitespace-pre-wrap rounded bg-black/30 p-2 text-[12px] text-amber-50">
+        {Array.isArray(parsed) ? '• ' + preview : preview}
+      </div>
+      {state === 'error' && error ? (
+        <div className="mb-1 text-[11px] text-rose-300">{error}</div>
+      ) : null}
+      {state !== 'done' ? (
+        <button
+          type="button"
+          onClick={() => void apply()}
+          disabled={state === 'saving'}
+          className="inline-flex items-center gap-1 rounded-md bg-amber-500/20 px-3 py-1 text-[11px] font-medium text-amber-100 hover:bg-amber-500/30 disabled:cursor-not-allowed disabled:opacity-50"
+        >
+          <HugeiconsIcon icon={Tick02Icon} size={11} strokeWidth={1.5} />
+          {state === 'saving' ? 'Saving…' : 'Apply'}
+        </button>
+      ) : null}
+    </div>
+  )
+}
 
 type ChatMessage = {
   id: string
@@ -27,9 +176,10 @@ type ChatMessage = {
 type Props = {
   config: unknown
   onClose: () => void
+  onApplyEdit: (path: string, value: unknown) => Promise<void>
 }
 
-export function MeCompanionPanel({ config, onClose }: Props) {
+export function MeCompanionPanel({ config, onClose, onApplyEdit }: Props) {
   const [messages, setMessages] = useState<Array<ChatMessage>>([])
   const [input, setInput] = useState('')
   const [sending, setSending] = useState(false)
@@ -247,6 +397,9 @@ export function MeCompanionPanel({ config, onClose }: Props) {
           <div className="space-y-4">
             {messages.map((m) => {
               const isUser = m.role === 'user'
+              const segments = isUser
+                ? null
+                : parseSegments(m.content)
               return (
                 <div
                   key={m.id}
@@ -257,13 +410,34 @@ export function MeCompanionPanel({ config, onClose }: Props) {
                 >
                   <div
                     className={cn(
-                      'max-w-[92%] rounded-lg px-3 py-2 text-[13px] leading-relaxed whitespace-pre-wrap',
+                      'max-w-[92%] rounded-lg px-3 py-2 text-[13px] leading-relaxed',
                       isUser
-                        ? 'bg-amber-500/15 text-amber-50 ring-1 ring-amber-500/30'
+                        ? 'bg-amber-500/15 text-amber-50 ring-1 ring-amber-500/30 whitespace-pre-wrap'
                         : 'bg-black/35 text-amber-50/90 ring-1 ring-amber-500/15',
                     )}
                   >
-                    {m.content}
+                    {isUser ? (
+                      m.content
+                    ) : (
+                      <>
+                        {segments?.map((seg, i) =>
+                          seg.kind === 'text' ? (
+                            <span
+                              key={i}
+                              className="whitespace-pre-wrap"
+                            >
+                              {seg.text}
+                            </span>
+                          ) : (
+                            <ApplyCard
+                              key={i}
+                              marker={seg.marker}
+                              onApply={onApplyEdit}
+                            />
+                          ),
+                        )}
+                      </>
+                    )}
                     {m.pending && m.content === '' ? (
                       <div className="flex gap-1 py-1">
                         <span className="size-1.5 animate-pulse rounded-full bg-amber-300/70" />

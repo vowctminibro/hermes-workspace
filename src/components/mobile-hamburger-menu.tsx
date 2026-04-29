@@ -1,6 +1,7 @@
 import { useNavigate, useRouterState } from '@tanstack/react-router'
 import { HugeiconsIcon } from '@hugeicons/react'
 import {
+  Activity01Icon,
   BrainIcon,
   Cancel01Icon,
   Chat01Icon,
@@ -8,6 +9,7 @@ import {
   CommandLineIcon,
   DashboardSquare01Icon,
   File01Icon,
+  FlowConnectionIcon,
   Menu01Icon,
   ProfileIcon,
   PuzzleIcon,
@@ -62,22 +64,22 @@ const NAV_ITEMS = [
   },
   {
     id: 'jobs',
-    label: 'Jobs',
+    label: 'Schedules',
     icon: Clock01Icon,
     to: '/jobs',
     match: (p: string) => p.startsWith('/jobs'),
   },
   {
     id: 'conductor',
-    label: 'Conductor',
-    icon: Rocket01Icon,
+    label: 'Squad',
+    icon: FlowConnectionIcon,
     to: '/conductor',
     match: (p: string) => p.startsWith('/conductor'),
   },
   {
     id: 'operations',
-    label: 'Operations',
-    icon: UserGroupIcon,
+    label: 'System Status',
+    icon: Activity01Icon,
     to: '/operations',
     match: (p: string) => p.startsWith('/operations'),
   },
@@ -212,7 +214,7 @@ export function MobileHamburgerMenu() {
                 className="font-bold text-[15px] tracking-tight"
                 style={{ color: 'var(--color-ink, #111)' }}
               >
-                Hermes
+                Vow
               </span>
               <span
                 className="text-[11px]"

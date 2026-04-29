@@ -12,6 +12,7 @@ import viteReact from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 // nitro plugin removed (tanstackStart handles server runtime)
 import { defineConfig, loadEnv } from 'vite'
+import checker from 'vite-plugin-checker'
 import viteTsConfigPaths from 'vite-tsconfig-paths'
 
 // ---------------------------------------------------------------------------
@@ -488,6 +489,14 @@ const config = defineConfig(({ mode, command }) => {
     },
     plugins: [
       // devtools(),
+      // Background TypeScript check on every save — surfaces missing imports,
+      // type errors, and undefined identifiers in the browser overlay + workspace.log
+      // before they cause an SSR 500. Dev-only.
+      command === 'serve' &&
+        checker({
+          typescript: true,
+          overlay: { initialIsOpen: false },
+        }),
       // this is the plugin that enables path aliases
       viteTsConfigPaths({
         projects: ['./tsconfig.json'],

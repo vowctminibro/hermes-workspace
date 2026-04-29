@@ -15,7 +15,7 @@ import { PageIntro } from '@/components/page-intro'
 export const Route = createFileRoute('/jobs')({
   ssr: false,
   component: function JobsRoute() {
-    usePageTitle('Jobs')
+    usePageTitle('Schedules')
     if (!useFeatureAvailable('jobs')) {
       return (
         <BackendUnavailableState

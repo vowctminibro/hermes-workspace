@@ -23,6 +23,7 @@ import {
   Delete02Icon,
   ImageAdd01Icon,
   LinkSquare02Icon,
+  MagicWand01Icon,
   PencilEdit02Icon,
   Tick02Icon,
   UserIcon,
@@ -30,6 +31,10 @@ import {
 import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
 import { MeCompanionPanel } from '@/screens/me/me-companion-panel'
+import {
+  DecorationLayer,
+  type Decoration,
+} from '@/screens/me/decoration-layer'
 
 type CoverProps = {
   cover?: string
@@ -75,6 +80,7 @@ type HubConfig = {
   }>
   banner_image_url?: string
   widget_covers?: Record<string, string>
+  decorations?: Array<Partial<Decoration>>
 }
 
 const REFRESH_INTERVAL_MS = 30_000
@@ -83,6 +89,7 @@ export function MeScreen() {
   const [config, setConfig] = useState<HubConfig | null>(null)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [companionOpen, setCompanionOpen] = useState(false)
+  const [decorateMode, setDecorateMode] = useState(false)
 
   const fetchConfig = useCallback(async function fetchConfig() {
     try {
@@ -162,6 +169,37 @@ export function MeScreen() {
   const banner = config?.banner_image_url ?? ''
   const widgetCovers = config?.widget_covers ?? {}
 
+  /**
+   * Normalize the raw yaml decorations into a fully-defaulted shape the
+   * DecorationLayer can render — older entries written by hand might be
+   * missing the numeric fields, and we don't want those crashing the
+   * absolute-positioning math.
+   */
+  const decorations = useMemo<Array<Decoration>>(
+    function normalizeDecorations() {
+      const raw = config?.decorations ?? []
+      return raw
+        .filter((d) => typeof d.image_url === 'string' && d.image_url.length > 0)
+        .map((d, i) => ({
+          id: d.id || `legacy-${i}`,
+          image_url: d.image_url ?? '',
+          x: typeof d.x === 'number' ? d.x : 0,
+          y: typeof d.y === 'number' ? d.y : 0,
+          width: typeof d.width === 'number' ? d.width : 160,
+          rotation: typeof d.rotation === 'number' ? d.rotation : 0,
+          z: typeof d.z === 'number' ? d.z : 0,
+        }))
+    },
+    [config?.decorations],
+  )
+
+  const saveDecorations = useCallback(
+    function saveDecorations(next: Array<Decoration>) {
+      void updateField('decorations', next)
+    },
+    [updateField],
+  )
+
   const coverPropsFor = useCallback(
     function coverPropsFor(id: string): CoverProps {
       return {
@@ -189,13 +227,13 @@ export function MeScreen() {
           companionOpen ? 'pr-[420px] xl:pr-[440px]' : '',
         )}
       >
-        <div className="flex-1 space-y-6">
+        <div className="relative flex-1 space-y-6">
           <BannerStrip
             url={banner}
             onPick={(file) => uploadImageToField('banner_image_url', file)}
             onClear={() => updateField('banner_image_url', '')}
           />
-          <header className="flex flex-wrap items-center justify-between gap-3">
+          <header className="relative z-30 flex flex-wrap items-center justify-between gap-3">
             <div className="space-y-1">
               <h1 className="text-2xl font-semibold tracking-tight sm:text-3xl">
                 {identity.display_name?.trim() || 'You'}
@@ -206,6 +244,22 @@ export function MeScreen() {
               </p>
             </div>
             <div className="flex items-center gap-2">
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={() => setDecorateMode((v) => !v)}
+                className={cn(
+                  'border border-amber-500/30 text-amber-100 hover:bg-amber-500/10',
+                  decorateMode && 'bg-amber-500/15',
+                )}
+              >
+                <HugeiconsIcon
+                  icon={MagicWand01Icon}
+                  size={14}
+                  strokeWidth={1.5}
+                />
+                {decorateMode ? 'Exit decorate' : 'Decorate'}
+              </Button>
               <Button
                 size="sm"
                 variant="ghost"
@@ -286,6 +340,13 @@ export function MeScreen() {
               {...coverPropsFor('schedule')}
             />
           </div>
+
+          <DecorationLayer
+            decorations={decorations}
+            editMode={decorateMode}
+            onChange={saveDecorations}
+            onExitEditMode={() => setDecorateMode(false)}
+          />
         </div>
       </div>
 

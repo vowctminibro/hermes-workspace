@@ -1,9 +1,9 @@
 import { createFileRoute } from '@tanstack/react-router'
 import {
   Activity01Icon,
+  CpuIcon,
   Note01Icon,
   ReloadIcon,
-  UserGroupIcon,
 } from '@hugeicons/core-free-icons'
 import { usePageTitle } from '@/hooks/use-page-title'
 import { OperationsScreen } from '@/screens/agents/operations-screen'
@@ -12,7 +12,7 @@ import { PageIntro } from '@/components/page-intro'
 export const Route = createFileRoute('/operations')({
   ssr: false,
   component: function OperationsRoute() {
-    usePageTitle('Operations')
+    usePageTitle('System Status')
     return (
       <div className="flex h-full min-h-0 flex-col">
         <div
@@ -21,12 +21,12 @@ export const Route = createFileRoute('/operations')({
         >
           <div className="mx-auto max-w-6xl">
             <PageIntro
-              icon={UserGroupIcon}
+              icon={Activity01Icon}
               title="ดูระบบ Hermes ที่กำลังรันอยู่"
               purpose="หน้าตรวจสุขภาพระบบ — เห็น process ทั้งหมดที่กำลังทำงาน, RAM/CPU ที่ใช้, และ restart service ที่ค้างได้โดยไม่ต้องเปิด terminal เปิดเมื่อระบบรู้สึกแปลกๆ"
               useCases={[
                 {
-                  icon: Activity01Icon,
+                  icon: CpuIcon,
                   title: 'Hermes ค้าง? ดูที่นี่ก่อน',
                   body: 'เห็น process ทั้งหมดและ uptime เช็คก่อนว่ามีตัวไหนกินทรัพยากรเกิน ก่อนตัดสินใจ restart',
                 },

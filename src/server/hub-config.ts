@@ -51,6 +51,18 @@ export type HubConfigShape = {
   // (typically /api/hub-images/<filename> from the upload endpoint).
   banner_image_url?: string
   widget_covers?: Record<string, string>
+  // Free-form mood-board stickers placed on top of the /me layout.
+  // Coordinates are in pixels relative to the /me content column's
+  // top-left; rotation in degrees; z is z-index for layering.
+  decorations?: Array<{
+    id?: string
+    image_url?: string
+    x?: number
+    y?: number
+    width?: number
+    rotation?: number
+    z?: number
+  }>
 }
 
 function hubConfigPath(): string {
@@ -80,6 +92,7 @@ function emptyConfig(): HubConfigShape {
     events: [],
     banner_image_url: '',
     widget_covers: {},
+    decorations: [],
   }
 }
 
@@ -114,6 +127,7 @@ type EditableShape =
   | 'community-array'
   | 'subscription-array'
   | 'event-array'
+  | 'decoration-array'
 
 const EDITABLE_PATHS: Record<string, EditableShape> = {
   'current_focus.title': 'string',
@@ -139,6 +153,7 @@ const EDITABLE_PATHS: Record<string, EditableShape> = {
   'widget_covers.goals': 'string',
   'widget_covers.subscriptions': 'string',
   'widget_covers.schedule': 'string',
+  decorations: 'decoration-array',
 }
 
 export function isEditablePath(path: string): boolean {
@@ -147,6 +162,31 @@ export function isEditablePath(path: string): boolean {
 
 function isStringArray(v: unknown): v is Array<string> {
   return Array.isArray(v) && v.every((x) => typeof x === 'string')
+}
+
+function isDecorationArray(v: unknown): boolean {
+  if (!Array.isArray(v)) return false
+  return v.every((entry) => {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
+      return false
+    }
+    const e = entry as Record<string, unknown>
+    const stringKeys = ['id', 'image_url'] as const
+    for (const key of stringKeys) {
+      if (e[key] !== undefined && typeof e[key] !== 'string') return false
+    }
+    const numberKeys = ['x', 'y', 'width', 'rotation', 'z'] as const
+    for (const key of numberKeys) {
+      if (e[key] !== undefined && typeof e[key] !== 'number') return false
+    }
+    const allowed = new Set([...stringKeys, ...numberKeys])
+    for (const key of Object.keys(e)) {
+      if (!allowed.has(key as (typeof stringKeys)[number] | (typeof numberKeys)[number])) {
+        return false
+      }
+    }
+    return true
+  })
 }
 
 function isObjArrayWithKeys(
@@ -193,6 +233,8 @@ export function validateValueForPath(path: string, value: unknown): boolean {
         [],
         ['date', 'time', 'title', 'description'],
       )
+    case 'decoration-array':
+      return isDecorationArray(value)
   }
 }
 

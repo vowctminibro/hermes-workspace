@@ -1,5 +1,6 @@
 import { HugeiconsIcon } from '@hugeicons/react'
 import {
+  Activity01Icon,
   ArrowDown01Icon,
   ArrowLeft01Icon,
   ArrowRight01Icon,
@@ -10,6 +11,7 @@ import {
   ComputerTerminal01Icon,
   DashboardSquare01Icon,
   File01Icon,
+  FlowConnectionIcon,
   MessageMultiple01Icon,
   Moon02Icon,
   PencilEdit02Icon,
@@ -17,7 +19,7 @@ import {
   PuzzleIcon,
 
   Rocket01Icon,
-  Search01Icon, Settings01Icon, Sun02Icon, UserGroupIcon, UserMultipleIcon
+  Search01Icon, Settings01Icon, Sun02Icon, UserMultipleIcon
 } from '@hugeicons/core-free-icons'
 import { AnimatePresence, motion } from 'motion/react'
 import { t } from '@/lib/i18n'
@@ -804,28 +806,28 @@ function ChatSidebarComponent({
       kind: 'link',
       to: '/jobs',
       icon: Clock01Icon,
-      label: t('nav.jobs'),
+      label: 'Schedules',
       active: isJobsActive,
     },
     {
       kind: 'link',
       to: '/tasks',
       icon: CheckListIcon,
-      label: t('nav.tasks'),
+      label: 'Quick Tasks',
       active: isTasksActive,
     },
     {
       kind: 'link',
       to: '/conductor',
-      icon: Rocket01Icon,
-      label: 'Conductor',
+      icon: FlowConnectionIcon,
+      label: 'Squad',
       active: isConductorActive,
     },
     {
       kind: 'link',
       to: '/operations',
-      icon: UserGroupIcon,
-      label: 'Operations',
+      icon: Activity01Icon,
+      label: 'System Status',
       active: isOperationsActive,
     },
   ]
@@ -901,7 +903,7 @@ function ChatSidebarComponent({
                 )}
               >
                 <img src="/hermes-avatar.webp" alt="Hermes" className="size-6 rounded-lg" />
-                <span className="text-sm font-semibold tracking-tight" style={{ color: 'var(--theme-text)' }}>Hermes Workspace</span>
+                <span className="text-sm font-semibold tracking-tight" style={{ color: 'var(--theme-text)' }}>Vow Workspace</span>
               </Link>
             </motion.div>
           ) : null}

@@ -21,7 +21,7 @@ export const Route = createFileRoute('/tasks')({
 })
 
 function TasksRoute() {
-  usePageTitle('Tasks')
+  usePageTitle('Quick Tasks')
   return (
     <div className="flex h-full min-h-0 flex-col">
       <div

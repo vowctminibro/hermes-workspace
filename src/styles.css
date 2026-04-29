@@ -698,7 +698,7 @@ code {
   animation: pulse-glow 2s ease-in-out infinite;
 }
 
-/* ── Hermes Workspace Themes ── */
+/* ── Vow Workspace Themes ── */
 [data-theme='hermes-official'] {
   --theme-bg: #0a0e1a;
   --theme-sidebar: #0d1220;

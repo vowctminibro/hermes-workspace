@@ -1,8 +1,8 @@
 import { createFileRoute } from '@tanstack/react-router'
 import {
+  FlowConnectionIcon,
   MagicWand01Icon,
   PencilEdit02Icon,
-  Rocket01Icon,
   Search01Icon,
 } from '@hugeicons/core-free-icons'
 import { Conductor } from '@/screens/gateway/conductor'
@@ -21,7 +21,7 @@ function ConductorRoute() {
       >
         <div className="mx-auto max-w-6xl">
           <PageIntro
-            icon={Rocket01Icon}
+            icon={FlowConnectionIcon}
             title="ส่ง agent หลายตัวทำงานพร้อมกัน"
             purpose="แตก Hermes ออกเป็น worker หลายๆ ตัว แล้วส่งให้แต่ละตัวทำคนละชิ้น พร้อมกัน — เร็วกว่ารอเรียงทีละงาน เหมาะกับงานที่ขนานกันได้"
             useCases={[

@@ -24,8 +24,11 @@ import { chatQueryKeys } from '@/screens/chat/chat-queries'
 import { useWorkspaceStore } from '@/stores/workspace-store'
 import { SIDEBAR_TOGGLE_EVENT } from '@/hooks/use-global-shortcuts'
 import { useSwipeNavigation } from '@/hooks/use-swipe-navigation'
-import { ChatPanel } from '@/components/chat-panel'
-import { ChatPanelToggle } from '@/components/chat-panel-toggle'
+// ChatPanel + ChatPanelToggle removed from this shell (2026-04-29) —
+// see comment near where they used to render. Imports kept commented
+// in case the user wants to bring them back.
+// import { ChatPanel } from '@/components/chat-panel'
+// import { ChatPanelToggle } from '@/components/chat-panel-toggle'
 import { LoginScreen } from '@/components/auth/login-screen'
 import { MobileTabBar } from '@/components/mobile-tab-bar'
 import { MobileHamburgerMenu } from '@/components/mobile-hamburger-menu'
@@ -385,18 +388,13 @@ export function WorkspaceShell({ children }: WorkspaceShellProps) {
             </div>
           </main>
 
-          {/* Chat panel — visible on non-chat routes. Hidden on /terminal
-              because the terminal route ships its own embedded companion
-              panel; keeping the floating overlay caused two chat surfaces
-              to fight for the same screen real estate. */}
-          {!isOnChatRoute && !isOnTerminalRoute && !isMobile && <ChatPanel />}
+          {/* Floating ChatPanel + ChatPanelToggle removed at user request
+              (2026-04-29): they obscured page content and didn't help much
+              now that /terminal and /me both ship their own embedded chat
+              companions. To bring it back, render <ChatPanel /> here and
+              <ChatPanelToggle /> below `</div>`, gated on
+              !isOnChatRoute && !isMobile. */}
         </div>
-
-        {/* Floating chat toggle — visible on non-chat routes. Same reason
-            as ChatPanel above for skipping it on the terminal route. */}
-        {!isOnChatRoute && !isOnTerminalRoute && !isMobile && (
-          <ChatPanelToggle />
-        )}
 
         {showDesktopSidebarBackdrop ? (
           <button

@@ -35,8 +35,14 @@ const HUMAN_PATH_LABEL: Record<string, string> = {
   'identity.display_name': 'Display name',
   'identity.bio': 'Bio',
   'identity.status': 'Status',
+  'identity.links': 'Identity links',
   'goals.this_week': 'This week’s goals',
   'goals.long_term': 'Long-term goals',
+  tools: 'Tools',
+  work_categories: 'Work categories',
+  communities: 'Communities',
+  subscriptions: 'Subscriptions',
+  events: 'Schedule',
 }
 
 /**
@@ -113,7 +119,17 @@ function ApplyCard({
 
   const preview = useMemo(() => {
     if (Array.isArray(parsed)) {
-      return parsed.map((v) => String(v)).join('\n• ')
+      return parsed
+        .map((v) => {
+          if (v && typeof v === 'object') {
+            return Object.entries(v as Record<string, unknown>)
+              .filter(([, val]) => val !== undefined && val !== '')
+              .map(([k, val]) => `${k}: ${String(val)}`)
+              .join(' · ')
+          }
+          return String(v)
+        })
+        .join('\n• ')
     }
     return String(parsed)
   }, [parsed])

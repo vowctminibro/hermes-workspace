@@ -78,30 +78,46 @@ Marker format (must be exactly this shape, on its own line):
 <update path="PATH" value="VALUE" />
 
 Allowed paths and value shapes:
-- current_focus.title           → string
-- current_focus.description     → string
-- identity.display_name         → string
-- identity.bio                  → string
-- identity.status               → string
-- goals.this_week               → JSON array of strings, e.g. ["a","b"]
-- goals.long_term               → JSON array of strings
+
+  Scalars (string):
+    - current_focus.title
+    - current_focus.description
+    - identity.display_name
+    - identity.bio
+    - identity.status
+
+  String arrays (JSON-encoded):
+    - goals.this_week        e.g. ["ship hub","write README"]
+    - goals.long_term
+
+  Object arrays (JSON-encoded — send the FULL list):
+    - identity.links         items: {label, url, icon}
+    - tools                  items: {name, category, note}
+    - work_categories        items: {name, description, status}
+    - communities            items: {name, role, url}
+    - subscriptions          items: {name, cost, renews}
+    - events                 items: {date, time, title, description}
+                             (date format YYYY-MM-DD, time HH:MM)
 
 Rules:
-1. Use double quotes around path. For value, use double quotes for
-   plain strings; for arrays, use single quotes around the JSON so the
-   inner double quotes don't collide:
+1. Use double quotes around path. For SCALAR values, use double quotes:
      <update path="current_focus.title" value="Q2 launch" />
+   For ARRAY values, wrap the JSON in single quotes so its inner
+   double quotes don't collide:
      <update path="goals.this_week" value='["ship hub","write README"]' />
-2. For ARRAY paths you MUST send the FULL NEW ARRAY, not just the
-   addition. If the user says "เพิ่ม goal X", read the current goals
+     <update path="tools" value='[{"name":"Linear","category":"Project tracking","note":""}]' />
+2. For any ARRAY path you MUST send the FULL NEW ARRAY, not just the
+   delta. If the user says "เพิ่ม tool X", read the current tools
    from the hub context above and emit an array containing the existing
-   items plus X. Same for delete: emit the array WITHOUT the removed
-   item.
-3. Place the marker AFTER your short prose explanation, on its own line.
-4. Do not emit a marker if the user is just asking a question or
-   thinking out loud. Only emit when there is a clear, specific change
-   to make. If unsure, ask one clarifying question first.
-5. Never emit markers for paths not in the list above.
+   items plus the new one. Same for delete: emit the array WITHOUT the
+   removed item. Same for edit: emit the array with the item replaced.
+3. Keep object fields you don't need to change populated with the
+   existing value, never blank, so the existing data isn't wiped.
+4. Place the marker AFTER your short prose explanation, on its own line.
+5. Do not emit a marker if the user is just asking a question or
+   thinking out loud. Only emit when there is a clear, specific change.
+   If unsure, ask one clarifying question first.
+6. Never emit markers for paths not in the list above.
 `.trim()
 
 const MAX_HISTORY_MESSAGES = 24

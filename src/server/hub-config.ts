@@ -13,7 +13,7 @@
 import { readFileSync, writeFileSync, existsSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import { parseDocument, isMap, isSeq, type Document } from 'yaml'
+import { parseDocument, isMap, isSeq, YAMLMap, type Document } from 'yaml'
 
 export type HubConfigShape = {
   current_focus?: {
@@ -46,6 +46,11 @@ export type HubConfigShape = {
     title?: string
     description?: string
   }>
+  // Decorative — banner spans the whole /me page; widget_covers maps a
+  // widget id ("profile", "tools", "communities", …) to an image URL
+  // (typically /api/hub-images/<filename> from the upload endpoint).
+  banner_image_url?: string
+  widget_covers?: Record<string, string>
 }
 
 function hubConfigPath(): string {
@@ -73,6 +78,8 @@ function emptyConfig(): HubConfigShape {
     goals: { this_week: [], long_term: [] },
     subscriptions: [],
     events: [],
+    banner_image_url: '',
+    widget_covers: {},
   }
 }
 
@@ -123,6 +130,15 @@ const EDITABLE_PATHS: Record<string, EditableShape> = {
   'goals.long_term': 'string-array',
   subscriptions: 'subscription-array',
   events: 'event-array',
+  banner_image_url: 'string',
+  'widget_covers.profile': 'string',
+  'widget_covers.links': 'string',
+  'widget_covers.tools': 'string',
+  'widget_covers.work_categories': 'string',
+  'widget_covers.communities': 'string',
+  'widget_covers.goals': 'string',
+  'widget_covers.subscriptions': 'string',
+  'widget_covers.schedule': 'string',
 }
 
 export function isEditablePath(path: string): boolean {
@@ -215,17 +231,20 @@ export function updateHubField(path: string, value: unknown): HubConfigShape {
 
 /**
  * Make sure every intermediate path is a Map (yaml: `key:` block) so
- * subsequent setIn calls don't blow up on a missing parent.
+ * subsequent setIn calls don't blow up on a missing parent. Uses an
+ * explicit `new YAMLMap()` rather than `{}` because yaml's setIn won't
+ * always lift a plain JS object into a Map node automatically — it'll
+ * sometimes store it as a scalar and then refuse to nest into it.
  */
 function ensureMapPath(doc: Document, segments: Array<string>): void {
   for (let i = 0; i < segments.length; i++) {
     const sub = segments.slice(0, i + 1)
     const node = doc.getIn(sub)
     if (node === undefined || node === null) {
-      doc.setIn(sub, {})
+      doc.setIn(sub, new YAMLMap())
     } else if (!isMap(node) && !isSeq(node)) {
       // Was a scalar, replace with empty map.
-      doc.setIn(sub, {})
+      doc.setIn(sub, new YAMLMap())
     }
   }
 }

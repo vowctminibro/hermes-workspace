@@ -21,6 +21,7 @@ import {
   CommandLineIcon,
   CreditCardIcon,
   Delete02Icon,
+  ImageAdd01Icon,
   LinkSquare02Icon,
   PencilEdit02Icon,
   Tick02Icon,
@@ -29,6 +30,12 @@ import {
 import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
 import { MeCompanionPanel } from '@/screens/me/me-companion-panel'
+
+type CoverProps = {
+  cover?: string
+  onPickCover?: (file: File) => Promise<void>
+  onClearCover?: () => Promise<void>
+}
 
 type LinkRow = { label: string; url: string; icon: string }
 type ToolRow = { name: string; category: string; note: string }
@@ -66,6 +73,8 @@ type HubConfig = {
     title?: string
     description?: string
   }>
+  banner_image_url?: string
+  widget_covers?: Record<string, string>
 }
 
 const REFRESH_INTERVAL_MS = 30_000
@@ -119,6 +128,29 @@ export function MeScreen() {
     [],
   )
 
+  /** Upload a File and set the resulting URL at `path` (banner / cover). */
+  const uploadImageToField = useCallback(
+    async function uploadImageToField(path: string, file: File) {
+      const form = new FormData()
+      form.append('file', file)
+      const res = await fetch('/api/hub-image-upload', {
+        method: 'POST',
+        credentials: 'same-origin',
+        body: form,
+      })
+      const body = (await res.json().catch(() => ({}))) as {
+        ok?: boolean
+        url?: string
+        error?: string
+      }
+      if (!res.ok || !body.ok || !body.url) {
+        throw new Error(body.error ?? `upload ${res.status}`)
+      }
+      await updateField(path, body.url)
+    },
+    [updateField],
+  )
+
   const identity = config?.identity ?? {}
   const tools = config?.tools ?? []
   const workCategories = config?.work_categories ?? []
@@ -127,6 +159,20 @@ export function MeScreen() {
   const subscriptions = config?.subscriptions ?? []
   const events = config?.events ?? []
   const links = identity.links ?? []
+  const banner = config?.banner_image_url ?? ''
+  const widgetCovers = config?.widget_covers ?? {}
+
+  const coverPropsFor = useCallback(
+    function coverPropsFor(id: string): CoverProps {
+      return {
+        cover: widgetCovers[id] || undefined,
+        onPickCover: (file) =>
+          uploadImageToField(`widget_covers.${id}`, file),
+        onClearCover: () => updateField(`widget_covers.${id}`, ''),
+      }
+    },
+    [updateField, uploadImageToField, widgetCovers],
+  )
 
   return (
     <div
@@ -144,6 +190,11 @@ export function MeScreen() {
         )}
       >
         <div className="flex-1 space-y-6">
+          <BannerStrip
+            url={banner}
+            onPick={(file) => uploadImageToField('banner_image_url', file)}
+            onClear={() => updateField('banner_image_url', '')}
+          />
           <header className="flex flex-wrap items-center justify-between gap-3">
             <div className="space-y-1">
               <h1 className="text-2xl font-semibold tracking-tight sm:text-3xl">
@@ -187,6 +238,7 @@ export function MeScreen() {
               focus={config?.current_focus}
               onUpdate={updateField}
               className="lg:col-span-2"
+              {...coverPropsFor('profile')}
             />
             <LinksCard
               links={links}
@@ -196,35 +248,42 @@ export function MeScreen() {
                   rows.map(rowNoEmpty) as Array<LinkRow>,
                 )
               }
+              {...coverPropsFor('links')}
             />
             <WorkCategoriesCard
               rows={workCategories}
               onUpdate={(rows) => updateField('work_categories', rows)}
               className="lg:col-span-2"
+              {...coverPropsFor('work_categories')}
             />
             <GoalsCard
               thisWeek={goals.this_week ?? []}
               longTerm={goals.long_term ?? []}
               onUpdate={updateField}
+              {...coverPropsFor('goals')}
             />
             <ToolsCard
               rows={tools}
               onUpdate={(rows) => updateField('tools', rows)}
               className="lg:col-span-3"
+              {...coverPropsFor('tools')}
             />
             <CommunitiesCard
               rows={communities}
               onUpdate={(rows) => updateField('communities', rows)}
               className="lg:col-span-2"
+              {...coverPropsFor('communities')}
             />
             <SubscriptionsCard
               rows={subscriptions}
               onUpdate={(rows) => updateField('subscriptions', rows)}
+              {...coverPropsFor('subscriptions')}
             />
             <ScheduleCard
               rows={events}
               onUpdate={(rows) => updateField('events', rows)}
               className="lg:col-span-3"
+              {...coverPropsFor('schedule')}
             />
           </div>
         </div>
@@ -254,11 +313,108 @@ function rowNoEmpty<T extends Record<string, string>>(row: T): T {
   return out as T
 }
 
+function BannerStrip({
+  url,
+  onPick,
+  onClear,
+}: {
+  url: string
+  onPick: (file: File) => Promise<void>
+  onClear: () => Promise<void>
+}) {
+  const [busy, setBusy] = useState(false)
+  const inputRef = useRef<HTMLInputElement>(null)
+
+  if (!url) {
+    return (
+      <button
+        type="button"
+        onClick={() => inputRef.current?.click()}
+        disabled={busy}
+        className="flex h-14 w-full items-center justify-center gap-2 rounded-xl border border-dashed border-amber-500/25 bg-amber-500/[0.03] text-[12px] text-amber-100/40 hover:border-amber-400/50 hover:bg-amber-500/[0.06] hover:text-amber-100 disabled:opacity-50"
+      >
+        <HugeiconsIcon icon={ImageAdd01Icon} size={14} strokeWidth={1.5} />
+        {busy ? 'Uploading…' : 'Add a banner image to set the mood'}
+        <input
+          ref={inputRef}
+          type="file"
+          accept="image/png,image/jpeg,image/webp,image/gif"
+          className="hidden"
+          onChange={async (e) => {
+            const file = e.target.files?.[0]
+            e.target.value = ''
+            if (!file) return
+            setBusy(true)
+            try {
+              await onPick(file)
+            } finally {
+              setBusy(false)
+            }
+          }}
+        />
+      </button>
+    )
+  }
+
+  return (
+    <div
+      className="group relative h-40 w-full overflow-hidden rounded-2xl ring-1 ring-amber-500/15"
+      style={{
+        backgroundImage: `linear-gradient(180deg, transparent 60%, rgba(15, 10, 8, 0.7) 100%), url("${url}")`,
+        backgroundSize: 'cover',
+        backgroundPosition: 'center',
+      }}
+    >
+      <div className="absolute right-2 top-2 flex gap-1 opacity-0 transition-opacity group-hover:opacity-100">
+        <button
+          type="button"
+          onClick={() => inputRef.current?.click()}
+          disabled={busy}
+          className="rounded-md bg-black/60 p-1.5 text-amber-100/80 hover:bg-black/80 hover:text-amber-100"
+          aria-label="Replace banner"
+          title={busy ? 'Uploading…' : 'Replace banner'}
+        >
+          <HugeiconsIcon icon={ImageAdd01Icon} size={14} strokeWidth={1.5} />
+        </button>
+        <button
+          type="button"
+          onClick={() => void onClear()}
+          className="rounded-md bg-black/60 p-1.5 text-amber-100/80 hover:bg-black/80 hover:text-rose-300"
+          aria-label="Remove banner"
+          title="Remove banner"
+        >
+          <HugeiconsIcon icon={Cancel01Icon} size={14} strokeWidth={1.5} />
+        </button>
+        <input
+          ref={inputRef}
+          type="file"
+          accept="image/png,image/jpeg,image/webp,image/gif"
+          className="hidden"
+          onChange={async (e) => {
+            const file = e.target.files?.[0]
+            e.target.value = ''
+            if (!file) return
+            setBusy(true)
+            try {
+              await onPick(file)
+            } finally {
+              setBusy(false)
+            }
+          }}
+        />
+      </div>
+    </div>
+  )
+}
+
 function CardShell({
   title,
   hint,
   icon,
   actions,
+  cover,
+  onPickCover,
+  onClearCover,
   className,
   children,
 }: {
@@ -266,33 +422,126 @@ function CardShell({
   hint?: string
   icon?: React.ReactNode
   actions?: React.ReactNode
+  /** Optional cover image URL — renders an 80px strip at the top. */
+  cover?: string
+  /** Called with the chosen file when the user picks a new cover. */
+  onPickCover?: (file: File) => Promise<void>
+  /** Called to clear the existing cover. */
+  onClearCover?: () => Promise<void>
   className?: string
   children: React.ReactNode
 }) {
   return (
     <section
       className={cn(
-        'flex min-h-0 flex-col rounded-2xl border border-amber-500/15 bg-amber-950/15 p-5 shadow-lg shadow-black/40 backdrop-blur',
+        'flex min-h-0 flex-col overflow-hidden rounded-2xl border border-amber-500/15 shadow-lg shadow-black/40 backdrop-blur',
         className,
       )}
       style={{ background: 'rgba(255, 240, 220, 0.04)' }}
     >
-      <header className="mb-4 flex items-start justify-between gap-3">
-        <div className="flex min-w-0 flex-col gap-0.5">
-          <div className="flex items-center gap-2 text-amber-200/80">
-            {icon}
-            <h2 className="text-[13px] font-semibold uppercase tracking-[0.16em]">
-              {title}
-            </h2>
-          </div>
-          {hint ? (
-            <span className="text-[11px] text-amber-100/40">{hint}</span>
+      {cover ? (
+        <div
+          className="group relative h-20 w-full overflow-hidden"
+          style={{
+            backgroundImage: `linear-gradient(180deg, transparent 0%, rgba(15, 10, 8, 0.6) 100%), url("${cover}")`,
+            backgroundSize: 'cover',
+            backgroundPosition: 'center',
+          }}
+        >
+          {onPickCover || onClearCover ? (
+            <div className="absolute right-1.5 top-1.5 flex gap-1 opacity-0 transition-opacity group-hover:opacity-100">
+              {onPickCover ? (
+                <CoverPickerButton onPick={onPickCover} />
+              ) : null}
+              {onClearCover ? (
+                <button
+                  type="button"
+                  onClick={() => void onClearCover()}
+                  className="rounded-md bg-black/60 p-1 text-amber-100/80 hover:bg-black/80 hover:text-rose-300"
+                  aria-label="Remove cover"
+                  title="Remove cover"
+                >
+                  <HugeiconsIcon
+                    icon={Cancel01Icon}
+                    size={12}
+                    strokeWidth={1.5}
+                  />
+                </button>
+              ) : null}
+            </div>
           ) : null}
         </div>
-        {actions}
-      </header>
-      <div className="flex-1">{children}</div>
+      ) : null}
+      <div className="flex flex-1 flex-col p-5">
+        <header className="mb-4 flex items-start justify-between gap-3">
+          <div className="flex min-w-0 flex-col gap-0.5">
+            <div className="flex items-center gap-2 text-amber-200/80">
+              {icon}
+              <h2 className="text-[13px] font-semibold uppercase tracking-[0.16em]">
+                {title}
+              </h2>
+            </div>
+            {hint ? (
+              <span className="text-[11px] text-amber-100/40">{hint}</span>
+            ) : null}
+          </div>
+          <div className="flex items-center gap-1">
+            {!cover && onPickCover ? (
+              <CoverPickerButton onPick={onPickCover} subtle />
+            ) : null}
+            {actions}
+          </div>
+        </header>
+        <div className="flex-1">{children}</div>
+      </div>
     </section>
+  )
+}
+
+function CoverPickerButton({
+  onPick,
+  subtle = false,
+}: {
+  onPick: (file: File) => Promise<void>
+  subtle?: boolean
+}) {
+  const ref = useRef<HTMLInputElement>(null)
+  const [busy, setBusy] = useState(false)
+  return (
+    <>
+      <button
+        type="button"
+        onClick={() => ref.current?.click()}
+        disabled={busy}
+        className={cn(
+          'rounded-md p-1.5 transition-colors',
+          subtle
+            ? 'text-amber-100/40 hover:bg-amber-500/10 hover:text-amber-100'
+            : 'bg-black/60 text-amber-100/80 hover:bg-black/80 hover:text-amber-100',
+        )}
+        aria-label="Set cover image"
+        title={busy ? 'Uploading…' : 'Set cover image'}
+      >
+        <HugeiconsIcon icon={ImageAdd01Icon} size={subtle ? 14 : 12} strokeWidth={1.5} />
+      </button>
+      <input
+        ref={ref}
+        type="file"
+        accept="image/png,image/jpeg,image/webp,image/gif"
+        className="hidden"
+        onChange={async (e) => {
+          const file = e.target.files?.[0]
+          e.target.value = ''
+          if (!file) return
+          setBusy(true)
+          try {
+            await onPick(file)
+          } finally {
+            setBusy(false)
+          }
+        }}
+      />
+    </>
   )
 }
 
@@ -327,12 +576,15 @@ function ProfileCard({
   focus,
   onUpdate,
   className,
+  cover,
+  onPickCover,
+  onClearCover,
 }: {
   identity: HubConfig['identity']
   focus: HubConfig['current_focus']
   onUpdate: (path: string, value: unknown) => Promise<void>
   className?: string
-}) {
+} & CoverProps) {
   const [editing, setEditing] = useState(false)
   const [draft, setDraft] = useState({
     display_name: '',
@@ -416,6 +668,9 @@ function ProfileCard({
       icon={<HugeiconsIcon icon={UserIcon} size={14} strokeWidth={1.5} />}
       actions={!editing && <PencilButton onClick={begin} />}
       className={className}
+      cover={cover}
+      onPickCover={onPickCover}
+      onClearCover={onClearCover}
     >
       {editing ? (
         <div className="space-y-2.5">
@@ -575,6 +830,9 @@ function ProfileCard({
 function LinksCard({
   links,
   onUpdate,
+  cover,
+  onPickCover,
+  onClearCover,
 }: {
   links: HubConfig extends { identity?: infer I }
     ? I extends { links?: infer L }
@@ -586,7 +844,7 @@ function LinksCard({
   onUpdate: (
     rows: Array<{ label: string; url: string; icon: string }>,
   ) => Promise<void>
-}) {
+} & CoverProps) {
   return (
     <ListEditorCard<{ label: string; url: string; icon: string }>
       title="Identity & links"
@@ -627,6 +885,9 @@ function LinksCard({
         </ul>
       )}
       onUpdate={onUpdate}
+      cover={cover}
+      onPickCover={onPickCover}
+      onClearCover={onClearCover}
     />
   )
 }
@@ -635,11 +896,14 @@ function ToolsCard({
   rows,
   onUpdate,
   className,
+  cover,
+  onPickCover,
+  onClearCover,
 }: {
   rows: HubConfig['tools']
   onUpdate: (rows: Array<ToolRow>) => Promise<void>
   className?: string
-}) {
+} & CoverProps) {
   return (
     <ListEditorCard<ToolRow>
       title="Tools I use"
@@ -694,6 +958,9 @@ function ToolsCard({
       }}
       className={className}
       onUpdate={onUpdate}
+      cover={cover}
+      onPickCover={onPickCover}
+      onClearCover={onClearCover}
     />
   )
 }
@@ -702,11 +969,14 @@ function CommunitiesCard({
   rows,
   onUpdate,
   className,
+  cover,
+  onPickCover,
+  onClearCover,
 }: {
   rows: HubConfig['communities']
   onUpdate: (rows: Array<CommunityRow>) => Promise<void>
   className?: string
-}) {
+} & CoverProps) {
   return (
     <ListEditorCard<CommunityRow>
       title="Communities"
@@ -769,6 +1039,9 @@ function CommunitiesCard({
       )}
       className={className}
       onUpdate={onUpdate}
+      cover={cover}
+      onPickCover={onPickCover}
+      onClearCover={onClearCover}
     />
   )
 }
@@ -797,10 +1070,13 @@ function parseMonthlyBurn(cost: string): number {
 function SubscriptionsCard({
   rows,
   onUpdate,
+  cover,
+  onPickCover,
+  onClearCover,
 }: {
   rows: HubConfig['subscriptions']
   onUpdate: (rows: Array<SubscriptionRow>) => Promise<void>
-}) {
+} & CoverProps) {
   const monthlyTotal = (rows ?? []).reduce(
     (sum, r) => sum + parseMonthlyBurn(r.cost ?? ''),
     0,
@@ -862,6 +1138,9 @@ function SubscriptionsCard({
         </ul>
       )}
       onUpdate={onUpdate}
+      cover={cover}
+      onPickCover={onPickCover}
+      onClearCover={onClearCover}
     />
   )
 }
@@ -918,11 +1197,14 @@ function ScheduleCard({
   rows,
   onUpdate,
   className,
+  cover,
+  onPickCover,
+  onClearCover,
 }: {
   rows: HubConfig['events']
   onUpdate: (rows: Array<EventRow>) => Promise<void>
   className?: string
-}) {
+} & CoverProps) {
   // Sort by date asc (events without a parseable date land at the end)
   const sorted = useMemo(() => {
     return [...(rows ?? [])]
@@ -1035,6 +1317,9 @@ function ScheduleCard({
       }}
       className={className}
       onUpdate={onUpdate}
+      cover={cover}
+      onPickCover={onPickCover}
+      onClearCover={onClearCover}
     />
   )
 }
@@ -1043,11 +1328,14 @@ function WorkCategoriesCard({
   rows,
   onUpdate,
   className,
+  cover,
+  onPickCover,
+  onClearCover,
 }: {
   rows: HubConfig['work_categories']
   onUpdate: (rows: Array<WorkRow>) => Promise<void>
   className?: string
-}) {
+} & CoverProps) {
   return (
     <ListEditorCard<WorkRow>
       title="Work categories"
@@ -1096,6 +1384,9 @@ function WorkCategoriesCard({
       )}
       className={className}
       onUpdate={onUpdate}
+      cover={cover}
+      onPickCover={onPickCover}
+      onClearCover={onClearCover}
     />
   )
 }
@@ -1104,16 +1395,22 @@ function GoalsCard({
   thisWeek,
   longTerm,
   onUpdate,
+  cover,
+  onPickCover,
+  onClearCover,
 }: {
   thisWeek: Array<string>
   longTerm: Array<string>
   onUpdate: (path: string, value: unknown) => Promise<void>
-}) {
+} & CoverProps) {
   return (
     <CardShell
       title="Goals"
       hint="Short-term + long-term"
       icon={<HugeiconsIcon icon={Tick02Icon} size={14} strokeWidth={1.5} />}
+      cover={cover}
+      onPickCover={onPickCover}
+      onClearCover={onClearCover}
     >
       <div className="grid gap-4 sm:grid-cols-2">
         <StringListSubpanel
@@ -1254,6 +1551,9 @@ function ListEditorCard<T extends Record<string, string>>({
   renderDisplay,
   onUpdate,
   className,
+  cover,
+  onPickCover,
+  onClearCover,
 }: {
   title: string
   icon: React.ReactNode
@@ -1265,7 +1565,7 @@ function ListEditorCard<T extends Record<string, string>>({
   renderDisplay: (rows: Array<T>) => React.ReactNode
   onUpdate: (rows: Array<T>) => Promise<void>
   className?: string
-}) {
+} & CoverProps) {
   const [editing, setEditing] = useState(false)
   const [draft, setDraft] = useState<Array<T>>([])
   const [saving, setSaving] = useState(false)
@@ -1311,6 +1611,9 @@ function ListEditorCard<T extends Record<string, string>>({
       hint={hint}
       actions={!editing && <PencilButton onClick={begin} />}
       className={className}
+      cover={cover}
+      onPickCover={onPickCover}
+      onClearCover={onClearCover}
     >
       {editing ? (
         <div className="space-y-2">

@@ -1,10 +1,6 @@
 import { create } from 'zustand'
-import {
-  DEFAULT_SPEAKER,
-  SPEAKER_MAP,
-  type SpeakerId,
-  type SpeakerProfile,
-} from '@/screens/chat/components/character-pane.utils'
+import type { SpeakerId, SpeakerProfile } from '@/screens/chat/components/character-pane.utils'
+import { DEFAULT_SPEAKER, SPEAKER_MAP } from '@/screens/chat/components/character-pane.utils'
 
 export type CharacterStatus = 'idle' | 'thinking' | 'talking'
 

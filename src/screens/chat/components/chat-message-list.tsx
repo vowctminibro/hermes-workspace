@@ -784,15 +784,16 @@ function ChatMessageListComponent({
   // the same frame collapse to one viewport.scrollTo call. Without this,
   // a rapid sequence of streamingText updates queues N overlapping RAFs.
   const scrollRequestFrameRef = useRef<number | null>(null)
-  const requestScrollToBottom = useCallback(function requestScrollToBottom(
-    behavior: ScrollBehavior = 'auto',
-  ) {
-    if (scrollRequestFrameRef.current != null) return
-    scrollRequestFrameRef.current = window.requestAnimationFrame(() => {
-      scrollRequestFrameRef.current = null
-      scrollToBottom(behavior)
-    })
-  }, [scrollToBottom])
+  const requestScrollToBottom = useCallback(
+    (behavior: ScrollBehavior = 'auto') => {
+      if (scrollRequestFrameRef.current != null) return
+      scrollRequestFrameRef.current = window.requestAnimationFrame(() => {
+        scrollRequestFrameRef.current = null
+        scrollToBottom(behavior)
+      })
+    },
+    [scrollToBottom],
+  )
   useEffect(() => {
     return () => {
       if (scrollRequestFrameRef.current != null) {

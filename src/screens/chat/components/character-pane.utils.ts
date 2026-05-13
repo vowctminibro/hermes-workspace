@@ -120,7 +120,7 @@ const KEYWORD_RULES: Array<KeywordRule> = [
 function firstToolName(message: ChatMessage | undefined): string | undefined {
   if (!message?.content) return undefined
   for (const part of message.content) {
-    if (part && (part as ToolCallContent).type === 'toolCall') {
+    if ((part as { type?: string }).type === 'toolCall') {
       const name = (part as ToolCallContent).name
       if (typeof name === 'string' && name.length > 0) return name
     }

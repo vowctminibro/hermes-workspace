@@ -16,14 +16,14 @@ export const THEMES: Array<{
 }> = [
   {
     id: 'hermes-nous',
-    label: 'Hermes Nous',
-    description: 'Deep teal background, cream accent — matches Nous Research chrome',
+    label: 'Vow Crimson',
+    description: 'Deep crimson base with rich gold accents — Chinese-New-Year mood',
     icon: '◱',
   },
   {
     id: 'hermes-nous-light',
-    label: 'Hermes Nous Light',
-    description: 'Cold paper white with restrained cobalt framing',
+    label: 'Vow Crimson Light',
+    description: 'Warm parchment with crimson framing and gold accents',
     icon: '◲',
   },
   {

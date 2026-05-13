@@ -216,9 +216,12 @@ export function MeScreen() {
     <div
       className="relative min-h-full overflow-y-auto"
       style={{
+        // Chinese-New-Year palette: deep crimson base with rich gold + red
+        // glows. Kept dark enough that the warm cream/gold text on widgets
+        // stays high-contrast.
         background:
-          'radial-gradient(1100px 700px at 12% -10%, rgba(244, 114, 22, 0.18), transparent 60%), radial-gradient(900px 600px at 100% 0%, rgba(225, 29, 72, 0.14), transparent 55%), linear-gradient(180deg, #1a0e07 0%, #0f0a08 100%)',
-        color: '#f5e6dc',
+          'radial-gradient(1100px 700px at 12% -10%, rgba(212, 175, 55, 0.20), transparent 60%), radial-gradient(900px 600px at 100% 0%, rgba(190, 18, 60, 0.22), transparent 55%), radial-gradient(800px 500px at 50% 110%, rgba(220, 38, 38, 0.14), transparent 60%), linear-gradient(180deg, #1c0508 0%, #0a0204 100%)',
+        color: '#f8e3a8',
       }}
     >
       <div

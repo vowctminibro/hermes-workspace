@@ -1,4 +1,5 @@
 import { memo, useEffect, useMemo, useRef, useState } from 'react'
+import { motion } from 'motion/react'
 import { ArrowDown01Icon, Idea01Icon } from '@hugeicons/core-free-icons'
 import { HugeiconsIcon } from '@hugeicons/react'
 import {
@@ -24,6 +25,8 @@ import {
   selectChatProfileDisplayName,
   useChatSettingsStore,
 } from '@/hooks/use-chat-settings'
+import { useCurrentSpeaker } from '@/hooks/use-character-store'
+import { resolveSpeaker } from './character-pane.utils'
 import { cn } from '@/lib/utils'
 
 const WORDS_PER_TICK = 4
@@ -1623,6 +1626,14 @@ function MessageItemComponent({
     selectChatProfileAvatarDataUrl,
   )
 
+  // Per-message speaker resolution: use the assistant message's own tool
+  // calls (no user-prompt context — we don't pass it through). Each
+  // bubble keeps its own color across history, so the chat reads as
+  // multiple characters speaking in sequence.
+  const currentSpeaker = useCurrentSpeaker()
+  const messageSpeaker = useMemo(() => resolveSpeaker(message), [message])
+  const bubbleSpeaker = isLastAssistant ? currentSpeaker : messageSpeaker
+
   const messageStreamingText =
     typeof message.__streamingText === 'string'
       ? message.__streamingText
@@ -2213,8 +2224,16 @@ function MessageItemComponent({
           ) : (
             <AssistantAvatar size={24} className="mt-0.5" />
           )}
-          <div
+          <motion.div
             data-chat-message-bubble={isUser ? 'user' : 'assistant'}
+            initial={isLastAssistant && !isUser ? { opacity: 0, y: 6 } : false}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{
+              type: 'spring',
+              stiffness: 300,
+              damping: 25,
+              mass: 0.6,
+            }}
             className={cn(
               'break-words whitespace-normal min-w-0 flex flex-col gap-2 px-3 py-2 max-w-[80%]',
               '',
@@ -2229,7 +2248,7 @@ function MessageItemComponent({
               !isUser
                 ? {
                     background: 'var(--chat-assistant-bg)',
-                    borderColor: 'var(--chat-assistant-border)',
+                    borderColor: `color-mix(in oklab, var(--chat-assistant-border) 60%, ${bubbleSpeaker.accent} 40%)`,
                     color: 'var(--chat-assistant-foreground)',
                   }
                 : {
@@ -2393,7 +2412,7 @@ function MessageItemComponent({
                 Sent
               </span>
             )}
-          </div>
+          </motion.div>
         </Message>
       )}
       {/* Fallback working indicator when streaming with no text and no tool calls */}

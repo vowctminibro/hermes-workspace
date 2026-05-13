@@ -13,6 +13,7 @@ import { useMutation, useQuery } from '@tanstack/react-query'
 import {
   memo,
   useCallback,
+  useDeferredValue,
   useEffect,
   useImperativeHandle,
   useLayoutEffect,
@@ -1447,7 +1448,13 @@ function ChatComposerComponent({
   const promptPlaceholder = isMobileViewport
     ? 'Message...'
     : 'Ask anything... (↵ to send · ⇧↵ new line · ⌘⇧M switch model)'
-  const slashCommandQuery = useMemo(() => readSlashCommandQuery(value), [value])
+  // Defer the value we feed the slash-menu parser so heavy assistant
+  // streaming can't gate keystroke handling on slash-menu reparse.
+  const deferredValue = useDeferredValue(value)
+  const slashCommandQuery = useMemo(
+    () => readSlashCommandQuery(deferredValue),
+    [deferredValue],
+  )
   const isSlashMenuOpen =
     slashCommandQuery !== null && !disabled && !isSlashMenuDismissed
 

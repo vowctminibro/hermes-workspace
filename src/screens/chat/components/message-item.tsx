@@ -29,8 +29,8 @@ import { useCurrentSpeaker } from '@/hooks/use-character-store'
 import { resolveSpeaker } from './character-pane.utils'
 import { cn } from '@/lib/utils'
 
-const WORDS_PER_TICK = 4
-const TICK_INTERVAL_MS = 50
+const WORDS_PER_TICK = 2
+const TICK_INTERVAL_MS = 30
 const STUCK_SENDING_THRESHOLD_MS = 120_000
 
 function isWhitespaceCharacter(value: string): boolean {

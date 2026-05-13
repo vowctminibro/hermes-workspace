@@ -780,6 +780,28 @@ function ChatMessageListComponent({
     }
   }, [])
 
+  // rAF-coalesced wrapper so multiple stream-driven scroll requests inside
+  // the same frame collapse to one viewport.scrollTo call. Without this,
+  // a rapid sequence of streamingText updates queues N overlapping RAFs.
+  const scrollRequestFrameRef = useRef<number | null>(null)
+  const requestScrollToBottom = useCallback(function requestScrollToBottom(
+    behavior: ScrollBehavior = 'auto',
+  ) {
+    if (scrollRequestFrameRef.current != null) return
+    scrollRequestFrameRef.current = window.requestAnimationFrame(() => {
+      scrollRequestFrameRef.current = null
+      scrollToBottom(behavior)
+    })
+  }, [scrollToBottom])
+  useEffect(() => {
+    return () => {
+      if (scrollRequestFrameRef.current != null) {
+        window.cancelAnimationFrame(scrollRequestFrameRef.current)
+        scrollRequestFrameRef.current = null
+      }
+    }
+  }, [])
+
   // Filter messages — toolResult handled by grouping into assistant bubble below
   const displayMessages = useMemo(() => {
     const filteredMessages = messages.filter((msg) => {
@@ -1432,7 +1454,13 @@ function ChatMessageListComponent({
       // use instant scroll during streaming to avoid choppiness.
       const behavior: ScrollBehavior =
         isNearBottomRef.current && !isStreaming ? 'smooth' : 'auto'
-      frameId = window.requestAnimationFrame(() => scrollToBottom(behavior))
+      // Route stream-driven scrolls through the rAF-coalesced helper so
+      // rapid streamingText updates don't queue overlapping RAFs.
+      if (isStreaming) {
+        requestScrollToBottom(behavior)
+      } else {
+        frameId = window.requestAnimationFrame(() => scrollToBottom(behavior))
+      }
     }
 
     return () => {
@@ -1444,6 +1472,7 @@ function ChatMessageListComponent({
     isStreaming,
     sessionKey,
     scrollToBottom,
+    requestScrollToBottom,
     streamingText,
   ])
 

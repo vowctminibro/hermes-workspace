@@ -2,6 +2,7 @@
 
 import {
   forwardRef,
+  memo,
   useEffect,
   useImperativeHandle,
   useMemo,
@@ -39,7 +40,7 @@ const SLASH_COMMANDS: Array<SlashCommandDefinition> = [
   { command: '/help', description: 'Show available commands' },
 ]
 
-const SlashCommandMenu = forwardRef(function SlashCommandMenu(
+const SlashCommandMenuInner = forwardRef(function SlashCommandMenuInner(
   { open, query, onSelect }: SlashCommandMenuProps,
   ref: Ref<SlashCommandMenuHandle>,
 ) {
@@ -146,6 +147,8 @@ const SlashCommandMenu = forwardRef(function SlashCommandMenu(
     </div>
   )
 })
+
+const SlashCommandMenu = memo(SlashCommandMenuInner)
 
 export {
   SlashCommandMenu,

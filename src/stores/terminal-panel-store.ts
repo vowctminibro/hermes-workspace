@@ -93,6 +93,22 @@ const MAX_TERMINAL_FONT_SIZE = 24
 const DEFAULT_CHAT_PANEL_WIDTH = 380
 const MIN_CHAT_PANEL_WIDTH = 280
 const MAX_CHAT_PANEL_WIDTH = 720
+const MAX_PERSISTED_CHAT_MESSAGES = 50
+
+function stripAttachmentPayloadsForPersist(
+  messages: Array<TerminalChatMessage>,
+): Array<TerminalChatMessage> {
+  return messages.map((msg) => {
+    if (!msg.attachments || msg.attachments.length === 0) return msg
+    // Drop heavy payloads (image data URLs / raw text) before persisting —
+    // keep metadata so attachment chips still render in restored history.
+    // localStorage has a ~5–10MB quota and image attachments alone can blow it.
+    return {
+      ...msg,
+      attachments: msg.attachments.map((att) => ({ ...att, payload: '' })),
+    }
+  })
+}
 
 function createDefaultTab(counter: number, cwd = '~'): TerminalTab {
   return {
@@ -295,8 +311,9 @@ export const useTerminalPanelStore = create<TerminalPanelState>()(
           fontSize: state.fontSize,
           chatPanelVisible: state.chatPanelVisible,
           chatPanelWidth: state.chatPanelWidth,
-          // chatMessages are intentionally NOT persisted — companion chat
-          // is ephemeral per session, like a browser console scratchpad.
+          chatMessages: stripAttachmentPayloadsForPersist(
+            state.chatMessages.slice(-MAX_PERSISTED_CHAT_MESSAGES),
+          ),
         }
       },
       onRehydrateStorage: function onRehydrateStorage() {
@@ -322,6 +339,15 @@ export const useTerminalPanelStore = create<TerminalPanelState>()(
             connectionState: 'connecting',
             lastCwd: tab.lastCwd ?? null,
           }))
+          // Any message that was mid-stream when the page was closed should
+          // come back finalized — otherwise the loading spinner sticks forever.
+          if (Array.isArray(state.chatMessages)) {
+            state.chatMessages = state.chatMessages.map((msg) =>
+              msg.pending ? { ...msg, pending: false } : msg,
+            )
+          } else {
+            state.chatMessages = []
+          }
         }
       },
     },

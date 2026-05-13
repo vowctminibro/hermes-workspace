@@ -37,6 +37,10 @@ import { ChatHeader } from './components/chat-header'
 import { ChatMessageList } from './components/chat-message-list'
 import { ChatEmptyState } from './components/chat-empty-state'
 import { ChatComposer } from './components/chat-composer'
+import { CharacterPane } from './components/character-pane'
+import { CharacterStickerMobile } from './components/character-sticker-mobile'
+import { resolveSpeaker } from './components/character-pane.utils'
+import { useCharacterStore } from '@/hooks/use-character-store'
 import { ConnectionStatusMessage } from './components/connection-status-message'
 import {
   consumePendingSend,
@@ -1364,6 +1368,49 @@ export function ChatScreen({
     activeRealtimeStreamingRef.current = activeIsRealtimeStreaming
   }, [activeIsRealtimeStreaming])
 
+  // Resolve the on-stage character whenever the latest assistant message
+  // changes. The resolver reads the assistant message (tool-name first)
+  // and falls back to the most recent user prompt's keywords.
+  const setSpeaker = useCharacterStore((s) => s.setSpeaker)
+  const setCharacterStatus = useCharacterStore((s) => s.setStatus)
+  useEffect(() => {
+    let lastAssistant: ChatMessage | undefined
+    let lastUserText: string | undefined
+    for (let i = finalDisplayMessages.length - 1; i >= 0; i -= 1) {
+      const m = finalDisplayMessages[i]
+      if (!lastAssistant && m?.role === 'assistant') lastAssistant = m
+      if (!lastUserText && m?.role === 'user') {
+        lastUserText = m.content
+          ?.map((c) =>
+            (c as { type?: string; text?: string }).type === 'text'
+              ? ((c as { text?: string }).text ?? '')
+              : '',
+          )
+          .join(' ')
+          .trim()
+      }
+      if (lastAssistant && lastUserText) break
+    }
+    if (!lastAssistant) return
+    const speaker = resolveSpeaker(lastAssistant, lastUserText)
+    setSpeaker(speaker.id)
+  }, [finalDisplayMessages, setSpeaker])
+
+  useEffect(() => {
+    if (derivedStreamingInfo.isStreaming) {
+      const hasText = Boolean(
+        stableActiveStreamingText && stableActiveStreamingText.length > 0,
+      )
+      setCharacterStatus(hasText ? 'talking' : 'thinking')
+    } else {
+      setCharacterStatus('idle')
+    }
+  }, [
+    derivedStreamingInfo.isStreaming,
+    stableActiveStreamingText,
+    setCharacterStatus,
+  ])
+
   useEffect(() => {
     if (waitingForResponse) {
       messageCountAtSendRef.current = finalDisplayMessages.length
@@ -2658,73 +2705,79 @@ export function ChatScreen({
             />
           )}
 
-          {hideUi ? null : (
-            <ChatMessageList
-              messages={finalDisplayMessages}
-              onRetryMessage={handleRetryMessage}
-              onRefresh={handleRefreshHistory}
-              loading={historyLoading}
-              empty={historyEmpty}
-              emptyState={
-                <ChatEmptyState
-                  compact={compact}
-                  onSuggestionClick={(prompt) => {
-                    composerHandleRef.current?.setValue(prompt + ' ')
-                  }}
+          <div className="flex flex-1 min-h-0 overflow-hidden">
+            <CharacterPane />
+            <div className="relative flex-1 min-w-0 flex flex-col min-h-0">
+              <CharacterStickerMobile />
+              {hideUi ? null : (
+                <ChatMessageList
+                  messages={finalDisplayMessages}
+                  onRetryMessage={handleRetryMessage}
+                  onRefresh={handleRefreshHistory}
+                  loading={historyLoading}
+                  empty={historyEmpty}
+                  emptyState={
+                    <ChatEmptyState
+                      compact={compact}
+                      onSuggestionClick={(prompt) => {
+                        composerHandleRef.current?.setValue(prompt + ' ')
+                      }}
+                    />
+                  }
+                  notice={null}
+                  noticePosition="end"
+                  waitingForResponse={waitingForResponse}
+                  sessionKey={activeCanonicalKey}
+                  pinToTop={false}
+                  pinGroupMinHeight={pinGroupMinHeight}
+                  headerHeight={headerHeight}
+                  contentStyle={stableContentStyle}
+                  bottomOffset={
+                    isMobile ? mobileScrollBottomOffset : terminalPanelInset
+                  }
+                  isStreaming={derivedStreamingInfo.isStreaming}
+                  streamingMessageId={derivedStreamingInfo.streamingMessageId}
+                  streamingText={
+                    stableActiveStreamingText ||
+                    completedStreamingText.current ||
+                    undefined
+                  }
+                  streamingThinking={
+                    realtimeStreamingThinking ||
+                    completedStreamingThinking.current ||
+                    undefined
+                  }
+                  lifecycleEvents={realtimeLifecycleEvents}
+                  hideSystemMessages
+                  activeToolCalls={activeToolCalls}
+                  liveToolActivity={liveToolActivity}
+                  researchCard={researchCard}
+                  isCompacting={isCompacting}
+                  sending={sending}
                 />
-              }
-              notice={null}
-              noticePosition="end"
-              waitingForResponse={waitingForResponse}
-              sessionKey={activeCanonicalKey}
-              pinToTop={false}
-              pinGroupMinHeight={pinGroupMinHeight}
-              headerHeight={headerHeight}
-              contentStyle={stableContentStyle}
-              bottomOffset={
-                isMobile ? mobileScrollBottomOffset : terminalPanelInset
-              }
-              isStreaming={derivedStreamingInfo.isStreaming}
-              streamingMessageId={derivedStreamingInfo.streamingMessageId}
-              streamingText={
-                stableActiveStreamingText ||
-                completedStreamingText.current ||
-                undefined
-              }
-              streamingThinking={
-                realtimeStreamingThinking ||
-                completedStreamingThinking.current ||
-                undefined
-              }
-              lifecycleEvents={realtimeLifecycleEvents}
-              hideSystemMessages
-              activeToolCalls={activeToolCalls}
-              liveToolActivity={liveToolActivity}
-              researchCard={researchCard}
-              isCompacting={isCompacting}
-              sending={sending}
-            />
-          )}
-          {showComposer ? (
-            <ChatComposer
-              onSubmit={send}
-              onAbort={handleAbortStreaming}
-              isLoading={sending || waitingForResponse}
-              disabled={sending || hideUi}
-              sessionKey={
-                isNewChat
-                  ? undefined
-                  : forcedSessionKey || resolvedSessionKey || activeSessionKey
-              }
-              wrapperRef={composerRef}
-              composerRef={composerHandleRef}
-              embedded={embedded}
-              // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- runtime safety
-              focusKey={`${isNewChat ? 'new' : activeFriendlyId}:${activeCanonicalKey ?? ''}`}
-              thinkingLevel={thinkingLevel}
-              onThinkingLevelChange={handleThinkingLevelChange}
-            />
-          ) : null}
+              )}
+              {showComposer ? (
+                <ChatComposer
+                  onSubmit={send}
+                  onAbort={handleAbortStreaming}
+                  isLoading={sending || waitingForResponse}
+                  disabled={sending || hideUi}
+                  sessionKey={
+                    isNewChat
+                      ? undefined
+                      : forcedSessionKey || resolvedSessionKey || activeSessionKey
+                  }
+                  wrapperRef={composerRef}
+                  composerRef={composerHandleRef}
+                  embedded={embedded}
+                  // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- runtime safety
+                  focusKey={`${isNewChat ? 'new' : activeFriendlyId}:${activeCanonicalKey ?? ''}`}
+                  thinkingLevel={thinkingLevel}
+                  onThinkingLevelChange={handleThinkingLevelChange}
+                />
+              ) : null}
+            </div>
+          </div>
         </main>
       </div>
       {/* TerminalPanel removed — dual-mounts with persistent fullscreen in workspace-shell, causing 2 PTY sessions per tab. Use /terminal route. */}

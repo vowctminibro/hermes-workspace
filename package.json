@@ -1,7 +1,7 @@
 {
   "name": "hermes-workspace",
   "version": "2.0.0",
-  "description": "Desktop workspace for Hermes Agent — chat, orchestration, and multi-agent coding pipelines",
+  "description": "Desktop workspace for Hermes Agent \u2014 chat, orchestration, and multi-agent coding pipelines",
   "author": "Eric (https://github.com/outsourc-e)",
   "license": "MIT",
   "private": true,
@@ -9,14 +9,15 @@
   "scripts": {
     "dev": "NODE_OPTIONS=\"--max-old-space-size=2048\" vite dev --port 3000",
     "build": "vite build",
-    "start": "NODE_OPTIONS=\"--max-old-space-size=2048\" node .output/server/index.mjs",
+    "start": "NODE_OPTIONS=\"--max-old-space-size=2048\" node server-entry.js",
     "start:dev": "NODE_OPTIONS=\"--max-old-space-size=2048\" vite dev --port 3000",
     "preview": "vite preview",
     "test": "vitest run",
     "smoke:managed": "node scripts/managed-companion-smoke.mjs",
     "lint": "eslint",
     "format": "prettier",
-    "check": "prettier --write . && eslint --fix"
+    "check": "prettier --write . && eslint --fix",
+    "start:prod": "NODE_OPTIONS=\"--max-old-space-size=2048\" node server-entry.js"
   },
   "dependencies": {
     "@base-ui/react": "^1.1.0",

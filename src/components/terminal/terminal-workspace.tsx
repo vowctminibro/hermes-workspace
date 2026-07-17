@@ -1,20 +1,18 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { AnimatePresence, motion } from 'motion/react'
 import { HugeiconsIcon } from '@hugeicons/react'
 import {
   Add01Icon,
   ArrowLeft01Icon,
   ArrowRight01Icon,
   ArrowUp02Icon,
+  BubbleChatIcon,
   Cancel01Icon,
   ComputerTerminal01Icon,
   Copy01Icon,
-  Settings01Icon,
-  SidebarLeft01Icon,
+  Settings01Icon, SidebarLeft01Icon 
 } from '@hugeicons/core-free-icons'
 import { Popover } from '@base-ui/react/popover'
-import { TERMINAL_CLEAR_EVENT } from '@/components/terminal-shortcut-listener'
-import { TerminalChatCompanion } from '@/components/terminal/terminal-chat-companion'
-import { BubbleChatIcon } from '@hugeicons/core-free-icons'
 import type { FitAddon } from 'xterm-addon-fit'
 import type * as FitAddonModule from 'xterm-addon-fit'
 import type { ITerminalAddon, Terminal } from 'xterm'
@@ -27,15 +25,57 @@ import type {
   TerminalCursorStyle,
   TerminalTab,
 } from '@/stores/terminal-panel-store'
+import { isElementVisible } from '@/components/terminal/terminal-visibility'
+import { TerminalChatCompanion } from '@/components/terminal/terminal-chat-companion'
+import { TERMINAL_CLEAR_EVENT } from '@/components/terminal-shortcut-listener'
 import { DebugPanel } from '@/components/terminal/debug-panel'
 import { Button } from '@/components/ui/button'
 import { Switch } from '@/components/ui/switch'
 import { cn } from '@/lib/utils'
+import { writeTextToClipboard } from '@/lib/clipboard'
 import {
   MAX_TERMINAL_FONT_SIZE,
   MIN_TERMINAL_FONT_SIZE,
   useTerminalPanelStore,
 } from '@/stores/terminal-panel-store'
+
+/** DECSET/DECRST modes used for mouse tracking (xterm). */
+const MOUSE_TRACKING_MODES = new Set([
+  '1000',
+  '1001',
+  '1002',
+  '1003',
+  '1005',
+  '1006',
+  '1015',
+  '1016',
+])
+
+/**
+ * Strip DEC mouse-tracking sequences so xterm owns drag-select (Grok copy).
+ * Handles both single (`?1000h`) and multi-param (`?1000;1002;1006h`) forms.
+ * Only strips *enables* (h) — leave disables (l) alone so legitimate off
+ * sequences still reach xterm.
+ */
+function stripMouseTrackingEnables(data: string): string {
+  if (!data.includes('\x1b[?')) return data
+  return data.replace(
+    /\x1b\[\?([0-9;]+)([hl])/g,
+    function stripMouseModes(full, params: string, flag: string) {
+      if (flag !== 'h') return full
+      const parts = params.split(';')
+      const kept = parts.filter(function keepNonMouse(p) {
+        return !MOUSE_TRACKING_MODES.has(p)
+      })
+      // No mouse modes in this sequence — leave intact.
+      if (kept.length === parts.length) return full
+      // Entire sequence was mouse enables — drop it.
+      if (kept.length === 0) return ''
+      // Mixed: re-emit non-mouse enables only.
+      return `\x1b[?${kept.join(';')}h`
+    },
+  )
+}
 
 // Dynamic imports to avoid SSR crash (xterm uses `self` which doesn't exist on server).
 // Loader is idempotent — concurrent callers share the same in-flight promise.
@@ -73,6 +113,64 @@ function ensureXterm(): Promise<void> {
   return xtermLoadPromise
 }
 
+/**
+ * Attach the GPU renderer to a terminal: WebGL → Canvas → DOM (built-in fallback).
+ * The DOM renderer produces overlapping-line artifacts under heavy ANSI output, so
+ * we avoid it. Any renderer already registered for `tabId` is disposed first, so
+ * this is safe to call again on a live terminal to swap the renderer.
+ */
+function attachTerminalRenderer(
+  terminal: Terminal,
+  tabId: string,
+  rendererMap: Map<string, ITerminalAddon>,
+): void {
+  const existing = rendererMap.get(tabId)
+  if (existing) {
+    try {
+      existing.dispose()
+    } catch {
+      /* already disposed — ignore */
+    }
+    rendererMap.delete(tabId)
+  }
+
+  function activateCanvasFallback() {
+    if (!CanvasAddonCtor) return
+    try {
+      const canvas = new CanvasAddonCtor()
+      terminal.loadAddon(canvas)
+      rendererMap.set(tabId, canvas)
+    } catch {
+      /* fall back to DOM renderer */
+    }
+  }
+
+  if (WebglAddonCtor) {
+    try {
+      const webgl = new WebglAddonCtor()
+      // If the GPU context is lost (tab backgrounded, driver hiccup, …)
+      // transparently swap to Canvas so the terminal keeps rendering.
+      webgl.onContextLoss(function onContextLoss() {
+        try {
+          webgl.dispose()
+        } catch {
+          /* ignore */
+        }
+        if (rendererMap.get(tabId) === webgl) {
+          rendererMap.delete(tabId)
+        }
+        activateCanvasFallback()
+      })
+      terminal.loadAddon(webgl)
+      rendererMap.set(tabId, webgl)
+    } catch {
+      activateCanvasFallback()
+    }
+  } else {
+    activateCanvasFallback()
+  }
+}
+
 type ContextMenuState = {
   tabId: string
   x: number
@@ -95,9 +193,12 @@ type TerminalSessionResponse = {
 
 const DEFAULT_TERMINAL_CWD = '~/.hermes'
 const TERMINAL_BG = '#0d0d0d'
-const TERMINAL_SCROLLBACK = 5000
+// Cap scrollback — 5k lines is heavy for WebGL redraws on M-series 16GB hosts.
+const TERMINAL_SCROLLBACK = 3500
 // Debounce window for resize-driven fit() calls — avoids fit-storms during drags.
 const RESIZE_DEBOUNCE_MS = 50
+// Yield between write pumps so the browser can paint (smooth Grok TUI redraws).
+const WRITE_CHUNK_MAX = 48 * 1024
 
 function toDebugAnalysis(value: unknown): DebugAnalysis | null {
   if (!value || typeof value !== 'object') return null
@@ -299,10 +400,130 @@ export function TerminalWorkspace({
   )
 
   const [termHeight, setTermHeight] = useState<number | null>(null)
+  // Transient "16px" zoom readout shown while pinch-zooming the font (iTerm-style).
+  const [zoomHudSize, setZoomHudSize] = useState<number | null>(null)
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null)
+  // Custom right-click menu state for the terminal canvas.
+  const [terminalContextMenu, setTerminalContextMenu] = useState<{
+    tabId: string
+    x: number
+    y: number
+  } | null>(null)
   const [debugAnalysis, setDebugAnalysis] = useState<DebugAnalysis | null>(null)
   const [debugLoading, setDebugLoading] = useState(false)
   const [showDebugPanel, setShowDebugPanel] = useState(false)
+  // Transient ✓ feedback on the toolbar Copy button.
+  const [copyFlash, setCopyFlash] = useState(false)
+  // Select mode: strip mouse tracking so Option-free drag-select works in Grok.
+  // Default ON — copy is more important than TUI mouse clicks for Vow.
+  const [selectMode, setSelectMode] = useState(true)
+  const selectModeRef = useRef(true)
+  // Always-visible copy proof: real <textarea> so Cmd+C works even when
+  // browser/Grok clipboard APIs lie about success.
+  const [copyBuffer, setCopyBuffer] = useState<string | null>(null)
+  const copyBoxRef = useRef<HTMLTextAreaElement | null>(null)
+  // Loud status banner — every copy/paste click reports what happened so
+  // we can see silent failures instead of guessing.
+  const [actionStatus, setActionStatus] = useState<{
+    kind: 'success' | 'info' | 'error'
+    message: string
+  } | null>(null)
+  // Paste-into-input fallback. macOS Sonoma+ blocks navigator.clipboard.readText
+  // for the web; xterm's paste event needs keyboard focus that React's
+  // re-render can steal. So we pop up a real focused <input> the user can
+  // ⌘V into — guaranteed to capture the paste event with clipboardData.
+  const [pasteInput, setPasteInput] = useState<{
+    tabId: string
+    value: string
+  } | null>(null)
+  const actionStatusTimerRef = useRef<number | null>(null)
+  function showActionStatus(
+    kind: 'success' | 'info' | 'error',
+    message: string,
+  ) {
+    if (actionStatusTimerRef.current !== null) {
+      window.clearTimeout(actionStatusTimerRef.current)
+    }
+    setActionStatus({ kind, message })
+    actionStatusTimerRef.current = window.setTimeout(function clearStatus() {
+      actionStatusTimerRef.current = null
+      setActionStatus(null)
+    }, 4000)
+  }
+
+  /** Grab every line currently in the active buffer (scrollback + screen). */
+  function readTerminalBuffer(terminal: Terminal): string {
+    const buf = terminal.buffer.active
+    const lines: Array<string> = []
+    for (let i = 0; i < buf.length; i += 1) {
+      const line = buf.getLine(i)
+      if (line) lines.push(line.translateToString(true))
+    }
+    return lines.join('\n').replace(/\n+$/, '')
+  }
+
+  /**
+   * Single copy path used by toolbar / right-click / OSC52 / selection.
+   * Always opens the proof panel so the user can Cmd+C from a real textarea.
+   */
+  async function commitCopy(raw: string, source: string): Promise<void> {
+    const text = (raw ?? '').replace(/\u0000/g, '')
+    if (!text.trim()) {
+      showActionStatus(
+        'info',
+        `Nothing to copy (${source}) — turn Sel ON, drag text, Copy again`,
+      )
+      return
+    }
+    // Show first so user always sees what we think was copied
+    setCopyBuffer(text)
+    try {
+      await writeTextToClipboard(text)
+      showActionStatus(
+        'success',
+        `✓ ${text.length} chars → Mac clipboard (${source}). ถ้ายังวางไม่ได้: ในกล่องด้านล่าง กด Cmd+A แล้ว Cmd+C`,
+      )
+      setCopyFlash(true)
+      window.setTimeout(function clearFlash() {
+        setCopyFlash(false)
+      }, 2000)
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error)
+      showActionStatus(
+        'error',
+        `API copy failed (${detail}). ใช้กล่องด้านล่าง: Cmd+A แล้ว Cmd+C`,
+      )
+    }
+    // Focus/select the proof box after paint
+    window.setTimeout(function focusBox() {
+      const el = copyBoxRef.current
+      if (!el) return
+      el.focus()
+      el.select()
+      try {
+        el.setSelectionRange(0, el.value.length)
+      } catch {
+        /* */
+      }
+    }, 50)
+  }
+  // Stable ref so xterm handlers created once always call latest commitCopy
+  const commitCopyRef = useRef(commitCopy)
+  commitCopyRef.current = commitCopy
+
+  // Select mode: strip mouse-tracking *enables* from PTY output only (see
+  // stream path). Never inject CSI into the PTY on a timer — that printed
+  // "1000l…" / "0;276;0c" garbage into Grok/zsh prompts.
+  useEffect(
+    function cleanupStatusTimer() {
+      return function cleanup() {
+        if (actionStatusTimerRef.current !== null) {
+          window.clearTimeout(actionStatusTimerRef.current)
+        }
+      }
+    },
+    [],
+  )
 
   const containerMapRef = useRef(new Map<string, HTMLDivElement>())
   const terminalMapRef = useRef(new Map<string, Terminal>())
@@ -342,6 +563,134 @@ export function TerminalWorkspace({
       body: JSON.stringify({ sessionId: currentTab.sessionId, data }),
     }).catch(function ignore() {
       return undefined
+    })
+  }, [])
+  const sendInputRef = useRef(sendInput)
+  sendInputRef.current = sendInput
+
+  /**
+   * Scroll a fullscreen TUI (Grok/Claude/vim) by injecting keys into the PTY.
+   * xterm alt-buffer has no scrollback — wheel+scrollLines is a no-op there.
+   * PageUp/PageDown are consumed by Grok even with the prompt focused.
+   */
+  const injectTuiScroll = useCallback(function injectTuiScroll(
+    tabId: string,
+    goingDown: boolean,
+  ) {
+    // PageDown = CSI 6 ~  /  PageUp = CSI 5 ~
+    sendInputRef.current(tabId, goingDown ? '\x1b[6~' : '\x1b[5~')
+  }, [])
+  const injectTuiScrollRef = useRef(injectTuiScroll)
+  injectTuiScrollRef.current = injectTuiScroll
+
+  /** Bind/rebind trackpad scroll → PTY PageUp/Down for fullscreen TUIs. */
+  const bindTerminalWheel = useCallback(function bindTerminalWheel(
+    container: HTMLDivElement,
+    terminal: Terminal,
+    tabId: string,
+  ) {
+    const WHEEL_HANDLER_VERSION = '5'
+    if (container.dataset.wheelHandlerVersion === WHEEL_HANDLER_VERSION) {
+      return
+    }
+    const prev = (
+      container as HTMLDivElement & {
+        __onTerminalWheel?: (e: WheelEvent) => void
+      }
+    ).__onTerminalWheel
+    if (prev) {
+      container.removeEventListener('wheel', prev, {
+        capture: true,
+      } as EventListenerOptions)
+    }
+    // Drop legacy flag from older builds so we don't leave dual handlers.
+    delete container.dataset.pinchZoomPatched
+    container.dataset.wheelHandlerVersion = WHEEL_HANDLER_VERSION
+
+    let pinchAccum = 0
+    let pinchRaf = 0
+    let scrollAccum = 0
+    const PINCH_STEP_PX = 40
+    // Trackpad: ~one PageUp/Down per this many pixels of deltaY (smoother than
+    // raw 1-event→1-page which felt jumpy on flings).
+    const SCROLL_PAGE_PX = 56
+    const SCROLL_MAX_PAGES_PER_EVENT = 3
+    function flushPinch() {
+      pinchRaf = 0
+      const steps = Math.trunc(pinchAccum / PINCH_STEP_PX)
+      if (steps === 0) return
+      pinchAccum -= steps * PINCH_STEP_PX
+      const store = useTerminalPanelStore.getState()
+      store.setFontSize(store.fontSize - steps)
+    }
+    function onTerminalWheel(event: WheelEvent) {
+      if (event.ctrlKey) {
+        event.preventDefault()
+        event.stopImmediatePropagation()
+        pinchAccum += event.deltaY
+        if (!pinchRaf) pinchRaf = requestAnimationFrame(flushPinch)
+        return
+      }
+
+      const buf = terminal.buffer.active
+      const onAlt = buf.type === 'alternate'
+      const looksFullscreen = onAlt || buf.length <= terminal.rows + 2
+      const goingDown = event.deltaY > 0
+      const lineDelta =
+        event.deltaMode === WheelEvent.DOM_DELTA_LINE
+          ? event.deltaY
+          : event.deltaMode === WheelEvent.DOM_DELTA_PAGE
+            ? event.deltaY * Math.max(1, terminal.rows - 1)
+            : event.deltaY / 24
+      const lines = Math.max(
+        1,
+        Math.min(32, Math.round(Math.abs(lineDelta)) || 1),
+      )
+
+      if (event.altKey && looksFullscreen) {
+        event.preventDefault()
+        event.stopImmediatePropagation()
+        const seq = goingDown ? '\x1b[B' : '\x1b[A'
+        for (let i = 0; i < lines; i++) {
+          sendInputRef.current(tabId, seq)
+        }
+        return
+      }
+
+      if (!looksFullscreen) return
+
+      event.preventDefault()
+      event.stopImmediatePropagation()
+      // Pixel accumulate → page steps (direction flip resets accum).
+      const px =
+        event.deltaMode === WheelEvent.DOM_DELTA_PIXEL
+          ? event.deltaY
+          : event.deltaMode === WheelEvent.DOM_DELTA_LINE
+            ? event.deltaY * 16
+            : event.deltaY * 48
+      if (scrollAccum !== 0 && Math.sign(scrollAccum) !== Math.sign(px)) {
+        scrollAccum = 0
+      }
+      scrollAccum += px
+      let pages = 0
+      while (
+        Math.abs(scrollAccum) >= SCROLL_PAGE_PX &&
+        pages < SCROLL_MAX_PAGES_PER_EVENT
+      ) {
+        const down = scrollAccum > 0
+        scrollAccum -= down ? SCROLL_PAGE_PX : -SCROLL_PAGE_PX
+        injectTuiScrollRef.current(tabId, down)
+        pages += 1
+      }
+    }
+    ;(
+      container as HTMLDivElement & {
+        __onTerminalWheel?: (e: WheelEvent) => void
+      }
+    ).__onTerminalWheel = onTerminalWheel
+    container.addEventListener('wheel', onTerminalWheel, {
+      capture: true,
+      passive: false,
     })
   }, [])
 
@@ -544,15 +893,35 @@ export function TerminalWorkspace({
       let writeQueue = ''
       let writing = false
       let writerClosed = false
+      let pumpRaf = 0
       function pumpWrites() {
         if (writing || writerClosed || !writeQueue) return
-        const chunk = writeQueue
-        writeQueue = ''
+        // Chunk large bursts so one write() doesn't block the main thread for
+        // an entire TUI full-screen redraw (smoother on Mac Mini 16GB).
+        let chunk: string
+        if (writeQueue.length <= WRITE_CHUNK_MAX) {
+          chunk = writeQueue
+          writeQueue = ''
+        } else {
+          // Prefer split on newline near the cap to reduce mid-ANSI damage.
+          let splitAt = WRITE_CHUNK_MAX
+          const windowStart = Math.max(0, WRITE_CHUNK_MAX - 256)
+          const nl = writeQueue.lastIndexOf('\n', WRITE_CHUNK_MAX)
+          if (nl >= windowStart) splitAt = nl + 1
+          chunk = writeQueue.slice(0, splitAt)
+          writeQueue = writeQueue.slice(splitAt)
+        }
         writing = true
         activeTerminal.write(chunk, function onWritten() {
           writing = false
           if (writerClosed) return
-          if (writeQueue) pumpWrites()
+          if (!writeQueue) return
+          // Yield a frame between pumps so xterm/WebGL can paint.
+          if (pumpRaf) return
+          pumpRaf = requestAnimationFrame(function resumePump() {
+            pumpRaf = 0
+            pumpWrites()
+          })
         })
       }
       function queueWrite(data: string) {
@@ -681,7 +1050,23 @@ export function TerminalWorkspace({
                   counter.value = 0
                   setTabConnectionState(tab.id, 'connected')
                 }
-                queueWrite(payload.data)
+                let chunk = payload.data
+                // Select mode: strip mouse-tracking enables from the stream
+                // only — never write CSI back into the PTY (that is what
+                // produced "1000l…" / "0;276;0c" in the prompt).
+                if (selectModeRef.current) {
+                  chunk = stripMouseTrackingEnables(chunk)
+                }
+                queueWrite(chunk)
+              }
+              continue
+            }
+
+            // Grok pressed y / OSC 52 — open proof panel + dual-write
+            if (eventName === 'clipboard' && eventData) {
+              const payload = JSON.parse(eventData) as { text?: string }
+              if (typeof payload.text === 'string' && payload.text.length > 0) {
+                void commitCopyRef.current(payload.text, 'grok-y/osc52')
               }
               continue
             }
@@ -763,7 +1148,15 @@ export function TerminalWorkspace({
 
   const ensureTerminalForTab = useCallback(
     function ensureTerminalForTab(tab: TerminalTab) {
-      if (terminalMapRef.current.has(tab.id)) return
+      if (terminalMapRef.current.has(tab.id)) {
+        // Terminal already live — still rebind wheel (HMR / version bumps).
+        const existingContainer = containerMapRef.current.get(tab.id)
+        const existingTerm = terminalMapRef.current.get(tab.id)
+        if (existingContainer && existingTerm) {
+          bindTerminalWheel(existingContainer, existingTerm, tab.id)
+        }
+        return
+      }
       const container = containerMapRef.current.get(tab.id)
       if (!container) return
 
@@ -786,7 +1179,10 @@ export function TerminalWorkspace({
       const terminal = new TerminalCtor({
         cursorBlink: true,
         cursorStyle: storeSnapshot.cursorStyle,
-        fontSize: isMobile ? 11 : storeSnapshot.fontSize,
+        // Mobile: prefer store size (user A+/A−) with a readable floor of 13
+        fontSize: isMobile
+          ? Math.max(13, storeSnapshot.fontSize)
+          : storeSnapshot.fontSize,
         fontFamily: 'JetBrains Mono, Menlo, Monaco, Consolas, monospace',
         scrollback: TERMINAL_SCROLLBACK,
         // xterm v5 has no internal bell — onBell below handles it.
@@ -795,11 +1191,18 @@ export function TerminalWorkspace({
         smoothScrollDuration: 0,
         // macOption → Meta makes option-keys work as expected in vim/emacs/etc.
         macOptionIsMeta: true,
+        // TUI apps (claude, vim, htop) enable mouse tracking, which normally
+        // eats drag events so text can never be selected. Option+drag forces a
+        // plain selection through anyway — without this, copying from inside
+        // those apps is impossible on macOS.
+        macOptionClickForcesSelection: true,
         theme: {
           background: TERMINAL_BG,
           foreground: '#e6e6e6',
           cursor: '#14b8a6',
-          selectionBackground: '#2b2b2b',
+          // Teal at ~33% alpha — the old #2b2b2b was near-invisible on the
+          // #0d0d0d background, so selections looked like they didn't happen.
+          selectionBackground: '#14b8a655',
         },
       })
       const fitAddon = new FitAddonCtor()
@@ -808,53 +1211,105 @@ export function TerminalWorkspace({
       terminal.loadAddon(webLinks)
       terminal.open(container)
 
-      // Attach GPU renderer: WebGL → Canvas → DOM (built-in fallback).
-      // The DOM renderer is what produces the overlapping-line artifacts under
-      // heavy ANSI output, so we really want to avoid it.
-      let renderer: ITerminalAddon | null = null
-      function activateCanvasFallback() {
-        if (!CanvasAddonCtor) return
-        try {
-          const canvas = new CanvasAddonCtor()
-          terminal.loadAddon(canvas)
-          renderer = canvas
-          rendererMapRef.current.set(tab.id, canvas)
-        } catch {
-          /* fall back to DOM renderer */
-        }
-      }
-      if (WebglAddonCtor) {
-        try {
-          const webgl = new WebglAddonCtor()
-          // If the GPU context is lost (tab backgrounded, driver hiccup, …)
-          // transparently swap to Canvas so the terminal keeps rendering.
-          webgl.onContextLoss(function onContextLoss() {
-            try {
-              webgl.dispose()
-            } catch {
-              /* ignore */
+      // OSC 52 → browser clipboard.
+      // Grok/Claude TUI "Copied" toast often writes via OSC 52 (or only that
+      // path when nested under tmux). Without this, the toast fires but the
+      // browser/macOS pasteboard stays empty — exactly the "ขึ้น Copied แต่
+      // ข้อความไม่มี" bug on Hermes Workspace.
+      try {
+        // xterm v5 parser: data is "Pc;Pd" (e.g. "c;<base64>")
+        terminal.parser.registerOscHandler(52, function onOsc52(data: string) {
+          const semi = data.indexOf(';')
+          if (semi < 0) return false
+          const payload = data.slice(semi + 1)
+          if (!payload || payload === '?') return true
+          try {
+            const binary = atob(payload)
+            const bytes = new Uint8Array(binary.length)
+            for (let i = 0; i < binary.length; i += 1) {
+              bytes[i] = binary.charCodeAt(i)
             }
-            if (rendererMapRef.current.get(tab.id) === webgl) {
-              rendererMapRef.current.delete(tab.id)
+            const decoded = new TextDecoder('utf-8').decode(bytes)
+            if (decoded.length > 0) {
+              void commitCopyRef.current(decoded, 'osc52-xterm')
             }
-            activateCanvasFallback()
-          })
-          terminal.loadAddon(webgl)
-          renderer = webgl
-          rendererMapRef.current.set(tab.id, webgl)
-        } catch {
-          activateCanvasFallback()
-        }
-      } else {
-        activateCanvasFallback()
+          } catch {
+            /* bad base64 */
+          }
+          return true
+        })
+      } catch {
+        /* parser API missing on older xterm */
       }
-      // silence unused-var lint — keep the binding for future renderer swaps
-      void renderer
+
+      // Copy: Cmd+C (mac) / Ctrl+Shift+C with an active selection copies it
+      // explicitly. xterm's built-in copy relies on the hidden textarea having
+      // focus + a native copy event, which is flaky under canvas/webgl
+      // renderers and on non-HTTPS origins — writeTextToClipboard has an
+      // execCommand fallback for those. Only intercepts when a selection
+      // exists, so plain Ctrl+C still sends SIGINT to the shell.
+      terminal.attachCustomKeyEventHandler(function handleSpecialKeys(event) {
+        if (event.type !== 'keydown') return true
+        // Force PageUp/PageDown into the PTY (Grok conversation scroll).
+        // xterm may otherwise eat them for local scrollback even on alt buffer.
+        if (event.key === 'PageUp' || event.key === 'PageDown') {
+          if (!event.metaKey && !event.ctrlKey && !event.altKey) {
+            injectTuiScrollRef.current(tab.id, event.key === 'PageDown')
+            return false
+          }
+        }
+        if (event.key.toLowerCase() !== 'c') return true
+        const isCopyCombo =
+          (event.metaKey && !event.ctrlKey && !event.altKey) ||
+          (event.ctrlKey && event.shiftKey)
+        if (isCopyCombo && terminal.hasSelection()) {
+          const selected = terminal.getSelection()
+          if (selected.trim()) {
+            void commitCopyRef.current(selected, 'cmd-c')
+          }
+          return false
+        }
+        return true
+      })
+
+      // Custom right-click menu (iTerm-style). Always shown — native browser
+      // context menu has greyed-out Copy because xterm renders selection
+      // into a canvas the menu can't see.
+      container.addEventListener('contextmenu', function onTerminalContextMenu(event) {
+        event.preventDefault()
+        setTerminalContextMenu({
+          tabId: tab.id,
+          x: event.clientX,
+          y: event.clientY,
+        })
+      })
+
+      // Copy-on-select (iTerm-style): the instant a drag-selection settles,
+      // the text is already on the clipboard — no Cmd+C needed. Debounced so
+      // a drag in progress doesn't spam clipboard writes.
+      // NOTE: inside Grok/TUI apps you must Option+drag (macOptionClickForcesSelection)
+      // otherwise mouse tracking eats the drag and selection is empty.
+      let selectionCopyTimer = 0
+      terminal.onSelectionChange(function copyOnSelect() {
+        window.clearTimeout(selectionCopyTimer)
+        if (!terminal.hasSelection()) return
+        selectionCopyTimer = window.setTimeout(function flushSelectionCopy() {
+          const text = terminal.getSelection()
+          if (!text.trim()) return
+          // Auto-copy on select — also opens proof panel
+          void commitCopyRef.current(text, 'drag-select')
+        }, 300)
+      })
+
+      attachTerminalRenderer(terminal, tab.id, rendererMapRef.current)
+
+      bindTerminalWheel(container, terminal, tab.id)
 
       // Defer initial fit until the next frame so the container has its
       // final laid-out size (avoids a 0-col/0-row measurement that xterm
       // then permanently rounds down from).
       requestAnimationFrame(function initialFit() {
+        if (!isElementVisible(container)) return
         try {
           fitAddon.fit()
         } catch {
@@ -914,6 +1369,10 @@ export function TerminalWorkspace({
             const fitNow = fitMapRef.current.get(tab.id)
             const termNow = terminalMapRef.current.get(tab.id)
             if (!fitNow || !termNow) return
+            // Skip while hidden — the observer also fires when the tab is hidden
+            // on switch (size collapses to 0), and fitting then corrupts the
+            // buffer. The fit-on-switch effect refits once it is visible again.
+            if (!isElementVisible(container)) return
             try {
               fitNow.fit()
             } catch {
@@ -931,7 +1390,23 @@ export function TerminalWorkspace({
       fitMapRef.current.set(tab.id, fitAddon)
       void connectTab(tab)
     },
-    [connectTab, resizeSession, sendInput],
+    [bindTerminalWheel, connectTab, resizeSession, sendInput],
+  )
+
+  // Rebind wheel on every tab list change / mount so live Grok sessions pick up
+  // PageUp/PageDown inject (old scrollLines handler was a no-op on alt screen).
+  useEffect(
+    function rebindWheelOnTabs() {
+      for (const tab of tabs) {
+        const container = containerMapRef.current.get(tab.id)
+        const terminal = terminalMapRef.current.get(tab.id)
+        if (container && terminal) {
+          delete container.dataset.wheelHandlerVersion
+          bindTerminalWheel(container, terminal, tab.id)
+        }
+      }
+    },
+    [tabs, bindTerminalWheel],
   )
 
   const handleCreateTab = useCallback(
@@ -947,6 +1422,27 @@ export function TerminalWorkspace({
       }, 0)
     },
     [createTab, ensureTerminalForTab, focusActiveTerminal],
+  )
+
+  useEffect(
+    function closeTerminalContextMenuOnClick() {
+      if (!terminalContextMenu) return
+      function handlePointerDown() {
+        setTerminalContextMenu(null)
+      }
+      function handleEscape(event: KeyboardEvent) {
+        if (event.key === 'Escape') {
+          setTerminalContextMenu(null)
+        }
+      }
+      window.addEventListener('pointerdown', handlePointerDown)
+      window.addEventListener('keydown', handleEscape)
+      return function cleanup() {
+        window.removeEventListener('pointerdown', handlePointerDown)
+        window.removeEventListener('keydown', handleEscape)
+      }
+    },
+    [terminalContextMenu],
   )
 
   useEffect(
@@ -994,8 +1490,29 @@ export function TerminalWorkspace({
     function initializeActiveTab() {
       if (!activeTab) return
       ensureTerminalForTab(activeTab)
+      // Switching back to an already-mounted tab: it may have missed window
+      // resizes / font changes while hidden (we skip fitting hidden tabs to
+      // avoid buffer corruption). Refit once, now that it is visible, so its
+      // contents are correctly sized and ordered.
+      const tabId = activeTab.id
+      const raf = requestAnimationFrame(function fitOnSwitch() {
+        const container = containerMapRef.current.get(tabId)
+        if (!isElementVisible(container)) return
+        const fitAddon = fitMapRef.current.get(tabId)
+        const term = terminalMapRef.current.get(tabId)
+        if (!fitAddon || !term) return
+        try {
+          fitAddon.fit()
+        } catch {
+          /* ignore */
+        }
+        void resizeSession(tabId, term)
+      })
+      return function cleanup() {
+        cancelAnimationFrame(raf)
+      }
     },
-    [activeTab, ensureTerminalForTab],
+    [activeTab, ensureTerminalForTab, resizeSession],
   )
 
   // Apply cursor-style + font-size preferences to every live terminal as
@@ -1015,19 +1532,51 @@ export function TerminalWorkspace({
 
   useEffect(
     function applyFontSize() {
-      return useTerminalPanelStore.subscribe(function onChange(state, prev) {
-        if (state.fontSize === prev.fontSize) return
-        for (const [tabId, term] of terminalMapRef.current) {
-          term.options.fontSize = state.fontSize
-          const fitNow = fitMapRef.current.get(tabId)
-          try {
-            fitNow?.fit()
-          } catch {
-            /* ignore */
+      let resizeTimer: number | null = null
+      let hudTimer: number | null = null
+      const unsubscribe = useTerminalPanelStore.subscribe(
+        function onChange(state, prev) {
+          if (state.fontSize === prev.fontSize) return
+          // Apply the font + refit immediately for instant visual feedback…
+          for (const [tabId, term] of terminalMapRef.current) {
+            term.options.fontSize = state.fontSize
+            // Only fit the visible tab; hidden tabs would corrupt their buffer.
+            // They pick up the new size via the fit-on-switch effect.
+            if (!isElementVisible(containerMapRef.current.get(tabId))) continue
+            const fitNow = fitMapRef.current.get(tabId)
+            try {
+              fitNow?.fit()
+            } catch {
+              /* ignore */
+            }
           }
-          void resizeSession(tabId, term)
-        }
-      })
+          // …but debounce the pty/network resize. A pinch fires many rapid font
+          // steps; without this each one hits /api/terminal-resize and thrashes
+          // the tmux pty, which is what made zooming stutter. Send one resize
+          // once the size settles.
+          if (resizeTimer) window.clearTimeout(resizeTimer)
+          resizeTimer = window.setTimeout(function commitResize() {
+            resizeTimer = null
+            for (const [tabId, term] of terminalMapRef.current) {
+              if (!isElementVisible(containerMapRef.current.get(tabId))) continue
+              void resizeSession(tabId, term)
+            }
+          }, 120)
+          // Premium touch: flash the current size, then fade it out once the
+          // user stops zooming.
+          setZoomHudSize(state.fontSize)
+          if (hudTimer) window.clearTimeout(hudTimer)
+          hudTimer = window.setTimeout(function hideHud() {
+            hudTimer = null
+            setZoomHudSize(null)
+          }, 900)
+        },
+      )
+      return function cleanup() {
+        if (resizeTimer) window.clearTimeout(resizeTimer)
+        if (hudTimer) window.clearTimeout(hudTimer)
+        unsubscribe()
+      }
     },
     [resizeSession],
   )
@@ -1059,17 +1608,15 @@ export function TerminalWorkspace({
       if (!panelVisible) return
       // Refit all terminals when becoming visible (e.g. navigating back to terminal route)
       window.setTimeout(() => {
-        for (const fitAddon of fitMapRef.current.values()) {
+        for (const [tabId, fitAddon] of fitMapRef.current.entries()) {
+          if (!isElementVisible(containerMapRef.current.get(tabId))) continue
           try {
             fitAddon.fit()
           } catch {
             /* ignore */
           }
-        }
-        const snapshot = useTerminalPanelStore.getState().tabs
-        for (const tab of snapshot) {
-          const term = terminalMapRef.current.get(tab.id)
-          if (term) void resizeSession(tab.id, term)
+          const term = terminalMapRef.current.get(tabId)
+          if (term) void resizeSession(tabId, term)
         }
         focusActiveTerminal()
       }, 100)
@@ -1082,18 +1629,15 @@ export function TerminalWorkspace({
       let debounceTimer: number | null = null
 
       function refitAll() {
-        for (const fitAddon of fitMapRef.current.values()) {
+        for (const [tabId, fitAddon] of fitMapRef.current.entries()) {
+          if (!isElementVisible(containerMapRef.current.get(tabId))) continue
           try {
             fitAddon.fit()
           } catch {
             /* */
           }
-        }
-        const snapshot = useTerminalPanelStore.getState().tabs
-        for (const tab of snapshot) {
-          const terminal = terminalMapRef.current.get(tab.id)
-          if (!terminal) continue
-          void resizeSession(tab.id, terminal)
+          const terminal = terminalMapRef.current.get(tabId)
+          if (terminal) void resizeSession(tabId, terminal)
         }
       }
 
@@ -1176,11 +1720,20 @@ export function TerminalWorkspace({
     return t.connectionState === 'connected'
   }).length
 
+  const isMobileViewport =
+    typeof window !== 'undefined' &&
+    window.matchMedia('(max-width: 767px)').matches
+
   return (
     <div
       className={cn(
         'relative flex min-h-0 flex-col',
-        isFullscreenMode ? 'bg-primary-50 p-3' : 'bg-primary-50',
+        // Mobile fullscreen: no outer padding — every pixel counts
+        isFullscreenMode
+          ? isMobileViewport
+            ? 'bg-zinc-950'
+            : 'bg-primary-50 p-3'
+          : 'bg-primary-50',
       )}
       style={
         termHeight
@@ -1192,10 +1745,13 @@ export function TerminalWorkspace({
         className={cn(
           'flex min-h-0 flex-1 flex-col overflow-hidden',
           isFullscreenMode &&
-            'rounded-xl border border-zinc-800/70 bg-zinc-950 shadow-2xl ring-1 ring-black/5',
+            (isMobileViewport
+              ? 'bg-zinc-950'
+              : 'rounded-xl border border-zinc-800/70 bg-zinc-950 shadow-2xl ring-1 ring-black/5'),
         )}
       >
-      {isFullscreenMode ? (
+      {/* Desktop-only status strip — skip on mobile (header already says Terminal) */}
+      {isFullscreenMode && !isMobileViewport ? (
         <div className="flex h-9 shrink-0 items-center justify-between border-b border-zinc-800/80 bg-zinc-900/80 px-3 text-[11px] tracking-wide text-zinc-400">
           <div className="flex items-center gap-2">
             <span className="size-1.5 rounded-full bg-teal-400/90 shadow-[0_0_6px] shadow-teal-400/60" />
@@ -1243,8 +1799,9 @@ export function TerminalWorkspace({
                   })
                 }}
                 className={cn(
-                  'group relative flex max-w-[220px] items-center gap-2 rounded-lg px-3 text-xs transition-all duration-150',
-                  isFullscreenMode ? 'h-8 mx-0.5' : 'h-8',
+                  'group relative flex max-w-[220px] items-center gap-2 rounded-lg px-3 text-xs transition-all duration-150 touch-manipulation',
+                  // Mobile: taller tab chips for fingers
+                  isFullscreenMode ? 'h-8 mx-0.5 max-md:h-10 max-md:px-3.5' : 'h-8',
                   isFullscreenMode
                     ? isActive
                       ? 'bg-zinc-800/90 text-zinc-50 shadow-sm shadow-black/30'
@@ -1311,7 +1868,8 @@ export function TerminalWorkspace({
                       }
                     }}
                     className={cn(
-                      'hidden rounded p-0.5 group-hover:inline-flex',
+                      // Desktop: show on hover; mobile: always visible (no hover)
+                      'rounded p-0.5 max-md:inline-flex hidden group-hover:inline-flex',
                       isFullscreenMode
                         ? 'text-zinc-500 hover:bg-zinc-700 hover:text-zinc-100'
                         : 'text-primary-600 hover:bg-primary-300 hover:text-primary-900',
@@ -1353,6 +1911,111 @@ export function TerminalWorkspace({
               />
             </Button>
           ) : null}
+          <Button
+            size="icon-sm"
+            variant="ghost"
+            onClick={function scrollGrokUp() {
+              if (!activeTab) return
+              injectTuiScroll(activeTab.id, false)
+            }}
+            aria-label="Scroll Grok up"
+            title="เลื่อนแชท Grok ขึ้น (PageUp)"
+            className={
+              isFullscreenMode
+                ? 'text-zinc-400 hover:bg-zinc-800 hover:text-zinc-50'
+                : 'text-zinc-500 hover:bg-zinc-100'
+            }
+          >
+            ↑
+          </Button>
+          <Button
+            size="icon-sm"
+            variant="ghost"
+            onClick={function scrollGrokDown() {
+              if (!activeTab) return
+              injectTuiScroll(activeTab.id, true)
+            }}
+            aria-label="Scroll Grok down"
+            title="เลื่อนแชท Grok ลง (PageDown)"
+            className={
+              isFullscreenMode
+                ? 'text-zinc-400 hover:bg-zinc-800 hover:text-zinc-50'
+                : 'text-zinc-500 hover:bg-zinc-100'
+            }
+          >
+            ↓
+          </Button>
+          <Button
+            size="icon-sm"
+            variant="ghost"
+            onClick={function toggleSelectMode() {
+              const next = !selectModeRef.current
+              selectModeRef.current = next
+              setSelectMode(next)
+              // Do NOT write MOUSE_TRACKING_OFF into the PTY here — it shows
+              // up as "1000l…" garbage in Grok/zsh. Select mode strips
+              // enables from the stream so xterm never arms mouse tracking.
+              if (next) {
+                showActionStatus(
+                  'info',
+                  'Select mode ON — drag to select; wheel → PageUp/Down into Grok',
+                )
+              } else {
+                showActionStatus(
+                  'info',
+                  'Select mode OFF — wheel/clicks go to Grok mouse; Option+drag to select',
+                )
+              }
+            }}
+            aria-label={selectMode ? 'Select mode on' : 'Select mode off'}
+            title={
+              selectMode
+                ? 'Select mode ON — drag to highlight; wheel sends PageUp/Down to Grok'
+                : 'Select mode OFF — wheel/clicks for Grok mouse'
+            }
+            className={cn(
+              selectMode
+                ? 'bg-teal-500/20 text-teal-300 hover:bg-teal-500/30'
+                : isFullscreenMode
+                  ? 'text-zinc-400 hover:bg-zinc-800 hover:text-zinc-50'
+                  : 'text-zinc-500 hover:bg-zinc-100',
+            )}
+          >
+            {selectMode ? 'Sel' : '🖱️'}
+          </Button>
+          <Button
+            size="icon-sm"
+            variant="ghost"
+            onClick={function handleCopyScreen() {
+              const terminal = terminalMapRef.current.get(activeTab.id)
+              if (!terminal) {
+                showActionStatus('error', 'Terminal not ready')
+                return
+              }
+              // Selection wins; else whole buffer (not just viewport)
+              let text = ''
+              if (terminal.hasSelection()) {
+                text = terminal.getSelection()
+              } else {
+                text = readTerminalBuffer(terminal)
+              }
+              void commitCopy(text, terminal.hasSelection() ? 'selection' : 'screen')
+            }}
+            aria-label="Copy selection or screen"
+            title="Copy — เปิดกล่องข้อความให้ Cmd+C ได้ชัวร์"
+            className={cn(
+              copyFlash && 'bg-teal-500/15 text-teal-400 hover:bg-teal-500/25',
+              !copyFlash &&
+                isFullscreenMode &&
+                'text-zinc-400 hover:bg-zinc-800 hover:text-zinc-50',
+            )}
+          >
+            {copyFlash ? (
+              '✓'
+            ) : (
+              <HugeiconsIcon icon={Copy01Icon} size={20} strokeWidth={1.5} />
+            )}
+          </Button>
           <TerminalSettingsPopover darkChrome={isFullscreenMode} />
           {/* Debug — AI analyzes terminal output to suggest fixes */}
           <Button
@@ -1463,6 +2126,30 @@ export function TerminalWorkspace({
               </div>
             )
           })}
+          <AnimatePresence>
+            {zoomHudSize !== null ? (
+              <motion.div
+                key="terminal-zoom-hud"
+                initial={{ opacity: 0, scale: 0.82 }}
+                animate={{ opacity: 1, scale: 1 }}
+                exit={{ opacity: 0, scale: 0.9 }}
+                transition={{ type: 'spring', stiffness: 380, damping: 26 }}
+                className="pointer-events-none absolute left-1/2 top-1/2 z-20 -translate-x-1/2 -translate-y-1/2"
+              >
+                <div className="flex items-center gap-2.5 rounded-2xl border border-white/10 bg-black/55 px-5 py-3 shadow-2xl backdrop-blur-md">
+                  <span className="font-mono text-lg leading-none text-teal-400">
+                    Aa
+                  </span>
+                  <span className="text-2xl font-semibold leading-none tabular-nums text-white">
+                    {zoomHudSize}
+                  </span>
+                  <span className="text-sm font-medium leading-none text-white/55">
+                    px
+                  </span>
+                </div>
+              </motion.div>
+            ) : null}
+          </AnimatePresence>
         </div>
         {isFullscreenMode && chatPanelVisible ? (
           <div
@@ -1490,6 +2177,195 @@ export function TerminalWorkspace({
           onRunCommand={handleRunDebugCommand}
           onClose={handleCloseDebugPanel}
         />
+      ) : null}
+
+      {actionStatus ? (
+        <div
+          role="status"
+          aria-live="polite"
+          className="pointer-events-none fixed bottom-6 left-1/2 z-[60] max-w-[min(92vw,36rem)] -translate-x-1/2 rounded-lg px-4 py-2 text-center text-sm font-semibold shadow-2xl backdrop-blur-sm"
+          style={{
+            background:
+              actionStatus.kind === 'success'
+                ? 'rgba(20, 184, 166, 0.95)'
+                : actionStatus.kind === 'error'
+                  ? 'rgba(220, 38, 38, 0.95)'
+                  : 'rgba(59, 130, 246, 0.95)',
+            color: 'white',
+          }}
+        >
+          {actionStatus.message}
+        </div>
+      ) : null}
+
+      {/* Nuclear copy proof — real textarea so Cmd+C always works */}
+      {copyBuffer !== null ? (
+        <div className="fixed inset-x-3 bottom-16 z-[70] mx-auto flex max-h-[42vh] max-w-3xl flex-col gap-2 rounded-xl border-2 border-teal-400/60 bg-zinc-950 p-3 shadow-2xl">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="text-sm font-semibold text-teal-200">
+              ข้อความที่ก๊อบ ({copyBuffer.length} ตัว) — เลือกทั้งกล่องแล้วกด Cmd+C
+            </div>
+            <div className="flex gap-2">
+              <button
+                type="button"
+                className="rounded-md bg-teal-500 px-3 py-1.5 text-sm font-bold text-white hover:bg-teal-400"
+                onClick={function reCopy() {
+                  const el = copyBoxRef.current
+                  if (el) {
+                    el.focus()
+                    el.select()
+                  }
+                  void commitCopy(copyBuffer, 'proof-panel')
+                }}
+              >
+                คัดลอกอีกครั้ง
+              </button>
+              <button
+                type="button"
+                className="rounded-md bg-zinc-700 px-3 py-1.5 text-sm text-zinc-100 hover:bg-zinc-600"
+                onClick={function close() {
+                  setCopyBuffer(null)
+                }}
+              >
+                ปิด
+              </button>
+            </div>
+          </div>
+          <textarea
+            ref={copyBoxRef}
+            readOnly
+            value={copyBuffer}
+            className="min-h-[8rem] w-full flex-1 resize-y rounded-md border border-zinc-600 bg-zinc-900 p-2 font-mono text-sm text-zinc-50 outline-none focus:border-teal-400"
+            onFocus={function selectAll(event) {
+              event.currentTarget.select()
+            }}
+            onClick={function selectAllClick(event) {
+              event.currentTarget.select()
+            }}
+          />
+          <div className="text-xs text-zinc-400">
+            ถ้ายังวางในแอปอื่นไม่ได้: คลิกในกล่อง → Cmd+A → Cmd+C (วิธีนี้ผ่านเบราว์เซอร์ตรง ไม่พึ่ง Grok)
+          </div>
+        </div>
+      ) : null}
+
+      {pasteInput ? (
+        <div className="fixed bottom-20 left-1/2 z-[60] flex -translate-x-1/2 items-center gap-2 rounded-lg border border-primary-300 bg-primary-100 px-3 py-2 shadow-2xl">
+          <span className="text-xs font-medium text-primary-700">Paste:</span>
+          <input
+            type="text"
+            autoFocus
+            value={pasteInput.value}
+            onChange={function onPasteInputChange(event) {
+              const text = event.target.value
+              if (!text) {
+                setPasteInput({ tabId: pasteInput.tabId, value: '' })
+                return
+              }
+              // First paste just landed — flush to PTY, close the input.
+              sendInput(pasteInput.tabId, text)
+              showActionStatus('success', `✓ Pasted ${text.length} chars`)
+              setPasteInput(null)
+            }}
+            onKeyDown={function onPasteInputKey(event) {
+              if (event.key === 'Escape') {
+                setPasteInput(null)
+                showActionStatus('info', 'Paste cancelled')
+              }
+            }}
+            onBlur={function onPasteInputBlur() {
+              // User clicked elsewhere without pasting — close quietly.
+              if (pasteInput?.value === '') {
+                setPasteInput(null)
+              }
+            }}
+            placeholder="⌘V here…"
+            className="w-80 rounded-md border border-primary-300 bg-primary-50 px-2 py-1 text-sm text-primary-900 outline-none focus:border-teal-500"
+          />
+          <button
+            type="button"
+            className="rounded px-2 py-1 text-xs text-primary-700 hover:bg-primary-200"
+            onClick={function cancelPaste() {
+              setPasteInput(null)
+            }}
+          >
+            ✕
+          </button>
+        </div>
+      ) : null}
+
+      {terminalContextMenu ? (
+        <div
+          className="fixed z-[55] min-w-40 rounded-md border border-primary-300 bg-primary-100 p-1 shadow-lg"
+          style={{ top: terminalContextMenu.y, left: terminalContextMenu.x }}
+          onClick={function stop(event) {
+            event.stopPropagation()
+          }}
+          onPointerDown={function stopPointer(event) {
+            // Prevent the window-level close handler from immediately
+            // dismissing the menu on the same pointerdown that opened it.
+            event.stopPropagation()
+          }}
+        >
+          <button
+            type="button"
+            className="flex w-full items-center rounded px-2 py-1.5 text-left text-xs text-primary-900 hover:bg-primary-200"
+            onClick={async function copyFromMenu() {
+              const menuTabId = terminalContextMenu.tabId
+              const menuTerminal = terminalMapRef.current.get(menuTabId)
+              setTerminalContextMenu(null)
+              if (!menuTerminal) {
+                showActionStatus('error', 'Terminal not ready')
+                return
+              }
+              let text = ''
+              if (menuTerminal.hasSelection()) {
+                text = menuTerminal.getSelection()
+              } else {
+                const buf = menuTerminal.buffer.active
+                const lines: Array<string> = []
+                for (let i = 0; i < menuTerminal.rows; i += 1) {
+                  const line = buf.getLine(buf.viewportY + i)
+                  if (line) lines.push(line.translateToString(true))
+                }
+                text = lines.join('\n').replace(/\n+$/, '')
+              }
+              if (!text.trim()) {
+                showActionStatus('info', 'Nothing to copy — drag-select text first')
+                return
+              }
+              await commitCopy(text, 'right-click')
+              menuTerminal.clearSelection()
+            }}
+          >
+            Copy
+          </button>
+          <button
+            type="button"
+            className="flex w-full items-center rounded px-2 py-1.5 text-left text-xs text-primary-900 hover:bg-primary-200"
+            onClick={function pasteFromMenu() {
+              const menuTabId = terminalContextMenu.tabId
+              setTerminalContextMenu(null)
+              const currentTab = useTerminalPanelStore
+                .getState()
+                .tabs.find((t) => t.id === menuTabId)
+              if (!currentTab?.sessionId) {
+                showActionStatus(
+                  'error',
+                  'Terminal not connected — wait for prompt',
+                )
+                return
+              }
+              // Pop up a focused <input> — guaranteed to receive the user's
+              // ⌘V paste event with clipboardData attached. We send the text
+              // to the PTY the moment it lands.
+              setPasteInput({ tabId: menuTabId, value: '' })
+              showActionStatus('info', '⌘V — paste now into the input box')
+            }}
+          >
+            Paste
+          </button>
+        </div>
       ) : null}
 
       {contextMenu ? (

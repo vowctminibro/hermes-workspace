@@ -24,6 +24,10 @@ import {
   resolveWorkspaceConfPath,
   tmuxSessionForTab,
 } from './tmux-helper'
+import {
+  extractOsc52Payloads,
+  writeHostClipboard,
+} from './host-clipboard'
 
 export type TerminalSessionEvent = {
   event: string
@@ -126,10 +130,32 @@ function createBridge(params: {
     emitter.emit('event', evt)
   }
 
+  // Rolling window so OSC 52 split across PTY chunks still matches.
+  let oscTail = ''
   proc.stdout?.on('data', (data: Buffer) => {
     const text = data.toString()
     appendReplay(text)
     emit({ event: 'data', payload: { data: text } })
+
+    // Grok/Claude "Copied" often only emits OSC 52 (or OSC 52 after tmux).
+    // Write the host pasteboard here so Cmd+V works outside the browser,
+    // and notify the client so the browser clipboard is updated too.
+    const window = (oscTail + text).slice(-64_000)
+    oscTail = window.slice(-512)
+    const payloads = extractOsc52Payloads(window)
+    for (const clip of payloads) {
+      void writeHostClipboard(clip)
+        .then(() => {
+          emit({ event: 'clipboard', payload: { text: clip, source: 'osc52' } })
+        })
+        .catch((err) => {
+          if (import.meta.env.DEV) {
+            console.error('[terminal] host clipboard write failed:', err)
+          }
+          // Still notify client — it may succeed via navigator.clipboard
+          emit({ event: 'clipboard', payload: { text: clip, source: 'osc52' } })
+        })
+    }
   })
 
   proc.stderr?.on('data', (data: Buffer) => {

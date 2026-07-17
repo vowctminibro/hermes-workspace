@@ -13,7 +13,7 @@ const TerminalWorkspace = lazy(() =>
   })),
 )
 
-const MAX_VIEWPORT_RATIO = 0.6
+const MAX_VIEWPORT_RATIO = 0.85
 
 export function TerminalPanel() {
   const navigate = useNavigate()
@@ -22,6 +22,9 @@ export function TerminalPanel() {
   const setPanelOpen = useTerminalPanelStore((state) => state.setPanelOpen)
   const setPanelHeight = useTerminalPanelStore((state) => state.setPanelHeight)
 
+  // Imperative height during drag — zero React re-renders until mouseup.
+  const sectionRef = useRef<HTMLElement | null>(null)
+  const liveHeightRef = useRef(panelHeight || DEFAULT_PANEL_HEIGHT)
   const dragStateRef = useRef<{
     startY: number
     startHeight: number
@@ -51,10 +54,14 @@ export function TerminalPanel() {
   const handleResizeStart = useCallback(
     function handleResizeStart(event: React.MouseEvent<HTMLDivElement>) {
       event.preventDefault()
+      const startHeight = panelHeight || DEFAULT_PANEL_HEIGHT
       dragStateRef.current = {
         startY: event.clientY,
-        startHeight: panelHeight || DEFAULT_PANEL_HEIGHT,
+        startHeight,
       }
+      liveHeightRef.current = startHeight
+      const el = sectionRef.current
+      if (el) el.style.willChange = 'height'
 
       function onMove(moveEvent: MouseEvent) {
         const dragState = dragStateRef.current
@@ -65,13 +72,19 @@ export function TerminalPanel() {
           MIN_PANEL_HEIGHT,
           Math.min(maxHeight, dragState.startHeight + delta),
         )
-        setPanelHeight(nextHeight)
+        liveHeightRef.current = nextHeight
+        const section = sectionRef.current
+        if (section) section.style.height = `${nextHeight}px`
       }
 
       function onUp() {
         dragStateRef.current = null
         window.removeEventListener('mousemove', onMove)
         window.removeEventListener('mouseup', onUp)
+        const section = sectionRef.current
+        if (section) section.style.willChange = 'auto'
+        // Single store commit → one TerminalWorkspace fit cycle
+        setPanelHeight(liveHeightRef.current)
       }
 
       window.addEventListener('mousemove', onMove)
@@ -103,12 +116,16 @@ export function TerminalPanel() {
       {isPanelOpen ? (
         <motion.section
           key="terminal-panel"
-          initial={{ y: 36, opacity: 0 }}
+          ref={sectionRef}
+          initial={{ y: 24, opacity: 0.92 }}
           animate={{ y: 0, opacity: 1 }}
-          exit={{ y: 32, opacity: 0 }}
-          transition={{ duration: 0.2, ease: 'easeOut' }}
+          exit={{ y: 16, opacity: 0 }}
+          transition={{ duration: 0.14, ease: 'easeOut' }}
           className="absolute inset-x-0 bottom-0 z-40 border-t border-primary-300 bg-primary-50 shadow-[0_-12px_40px_rgba(0,0,0,0.45)]"
-          style={{ height: panelHeight }}
+          style={{
+            height: panelHeight,
+            contain: 'layout paint',
+          }}
         >
           <div
             className="absolute inset-x-0 top-0 h-1 cursor-row-resize bg-primary-300/50 transition-colors hover:bg-[#ea580c]/80"

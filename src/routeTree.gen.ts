@@ -14,6 +14,7 @@ import { Route as TasksRouteImport } from './routes/tasks'
 import { Route as SkillsRouteImport } from './routes/skills'
 import { Route as SettingsRouteImport } from './routes/settings'
 import { Route as ProfilesRouteImport } from './routes/profiles'
+import { Route as PairsRouteImport } from './routes/pairs'
 import { Route as OperationsRouteImport } from './routes/operations'
 import { Route as MemoryRouteImport } from './routes/memory'
 import { Route as MeRouteImport } from './routes/me'
@@ -21,6 +22,7 @@ import { Route as JobsRouteImport } from './routes/jobs'
 import { Route as HubRouteImport } from './routes/hub'
 import { Route as FilesRouteImport } from './routes/files'
 import { Route as DashboardRouteImport } from './routes/dashboard'
+import { Route as CouncilRouteImport } from './routes/council'
 import { Route as ConductorRouteImport } from './routes/conductor'
 import { Route as SplatRouteImport } from './routes/$'
 import { Route as IndexRouteImport } from './routes/index'
@@ -48,12 +50,14 @@ import { Route as ApiSendRouteImport } from './routes/api/send'
 import { Route as ApiPreviewFileRouteImport } from './routes/api/preview-file'
 import { Route as ApiPingRouteImport } from './routes/api/ping'
 import { Route as ApiPathsRouteImport } from './routes/api/paths'
+import { Route as ApiPairsOpsRouteImport } from './routes/api/pairs-ops'
 import { Route as ApiModelsRouteImport } from './routes/api/models'
 import { Route as ApiMemoryRouteImport } from './routes/api/memory'
 import { Route as ApiMeChatStreamRouteImport } from './routes/api/me-chat-stream'
 import { Route as ApiLocalProvidersRouteImport } from './routes/api/local-providers'
 import { Route as ApiHubImageUploadRouteImport } from './routes/api/hub-image-upload'
 import { Route as ApiHubConfigRouteImport } from './routes/api/hub-config'
+import { Route as ApiHostClipboardRouteImport } from './routes/api/host-clipboard'
 import { Route as ApiHistoryRouteImport } from './routes/api/history'
 import { Route as ApiHermesTasksAssigneesRouteImport } from './routes/api/hermes-tasks-assignees'
 import { Route as ApiHermesTasksRouteImport } from './routes/api/hermes-tasks'
@@ -63,6 +67,8 @@ import { Route as ApiGatewayStatusRouteImport } from './routes/api/gateway-statu
 import { Route as ApiFilesRouteImport } from './routes/api/files'
 import { Route as ApiEventsRouteImport } from './routes/api/events'
 import { Route as ApiCrewStatusRouteImport } from './routes/api/crew-status'
+import { Route as ApiCouncilStreamRouteImport } from './routes/api/council-stream'
+import { Route as ApiCouncilHistoryRouteImport } from './routes/api/council-history'
 import { Route as ApiContextUsageRouteImport } from './routes/api/context-usage'
 import { Route as ApiConnectionStatusRouteImport } from './routes/api/connection-status'
 import { Route as ApiConductorStopRouteImport } from './routes/api/conductor-stop'
@@ -129,6 +135,11 @@ const ProfilesRoute = ProfilesRouteImport.update({
   path: '/profiles',
   getParentRoute: () => rootRouteImport,
 } as any)
+const PairsRoute = PairsRouteImport.update({
+  id: '/pairs',
+  path: '/pairs',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const OperationsRoute = OperationsRouteImport.update({
   id: '/operations',
   path: '/operations',
@@ -162,6 +173,11 @@ const FilesRoute = FilesRouteImport.update({
 const DashboardRoute = DashboardRouteImport.update({
   id: '/dashboard',
   path: '/dashboard',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const CouncilRoute = CouncilRouteImport.update({
+  id: '/council',
+  path: '/council',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ConductorRoute = ConductorRouteImport.update({
@@ -299,6 +315,11 @@ const ApiPathsRoute = ApiPathsRouteImport.update({
   path: '/api/paths',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiPairsOpsRoute = ApiPairsOpsRouteImport.update({
+  id: '/api/pairs-ops',
+  path: '/api/pairs-ops',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiModelsRoute = ApiModelsRouteImport.update({
   id: '/api/models',
   path: '/api/models',
@@ -327,6 +348,11 @@ const ApiHubImageUploadRoute = ApiHubImageUploadRouteImport.update({
 const ApiHubConfigRoute = ApiHubConfigRouteImport.update({
   id: '/api/hub-config',
   path: '/api/hub-config',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiHostClipboardRoute = ApiHostClipboardRouteImport.update({
+  id: '/api/host-clipboard',
+  path: '/api/host-clipboard',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ApiHistoryRoute = ApiHistoryRouteImport.update({
@@ -372,6 +398,16 @@ const ApiEventsRoute = ApiEventsRouteImport.update({
 const ApiCrewStatusRoute = ApiCrewStatusRouteImport.update({
   id: '/api/crew-status',
   path: '/api/crew-status',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiCouncilStreamRoute = ApiCouncilStreamRouteImport.update({
+  id: '/api/council-stream',
+  path: '/api/council-stream',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiCouncilHistoryRoute = ApiCouncilHistoryRouteImport.update({
+  id: '/api/council-history',
+  path: '/api/council-history',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ApiContextUsageRoute = ApiContextUsageRouteImport.update({
@@ -581,6 +617,7 @@ export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/$': typeof SplatRoute
   '/conductor': typeof ConductorRoute
+  '/council': typeof CouncilRoute
   '/dashboard': typeof DashboardRoute
   '/files': typeof FilesRoute
   '/hub': typeof HubRoute
@@ -588,6 +625,7 @@ export interface FileRoutesByFullPath {
   '/me': typeof MeRoute
   '/memory': typeof MemoryRoute
   '/operations': typeof OperationsRoute
+  '/pairs': typeof PairsRoute
   '/profiles': typeof ProfilesRoute
   '/settings': typeof SettingsRouteWithChildren
   '/skills': typeof SkillsRoute
@@ -600,6 +638,8 @@ export interface FileRoutesByFullPath {
   '/api/conductor-stop': typeof ApiConductorStopRoute
   '/api/connection-status': typeof ApiConnectionStatusRoute
   '/api/context-usage': typeof ApiContextUsageRoute
+  '/api/council-history': typeof ApiCouncilHistoryRoute
+  '/api/council-stream': typeof ApiCouncilStreamRoute
   '/api/crew-status': typeof ApiCrewStatusRoute
   '/api/events': typeof ApiEventsRoute
   '/api/files': typeof ApiFilesRoute
@@ -609,12 +649,14 @@ export interface FileRoutesByFullPath {
   '/api/hermes-tasks': typeof ApiHermesTasksRouteWithChildren
   '/api/hermes-tasks-assignees': typeof ApiHermesTasksAssigneesRoute
   '/api/history': typeof ApiHistoryRoute
+  '/api/host-clipboard': typeof ApiHostClipboardRoute
   '/api/hub-config': typeof ApiHubConfigRoute
   '/api/hub-image-upload': typeof ApiHubImageUploadRoute
   '/api/local-providers': typeof ApiLocalProvidersRoute
   '/api/me-chat-stream': typeof ApiMeChatStreamRoute
   '/api/memory': typeof ApiMemoryRouteWithChildren
   '/api/models': typeof ApiModelsRoute
+  '/api/pairs-ops': typeof ApiPairsOpsRoute
   '/api/paths': typeof ApiPathsRoute
   '/api/ping': typeof ApiPingRoute
   '/api/preview-file': typeof ApiPreviewFileRoute
@@ -677,6 +719,7 @@ export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/$': typeof SplatRoute
   '/conductor': typeof ConductorRoute
+  '/council': typeof CouncilRoute
   '/dashboard': typeof DashboardRoute
   '/files': typeof FilesRoute
   '/hub': typeof HubRoute
@@ -684,6 +727,7 @@ export interface FileRoutesByTo {
   '/me': typeof MeRoute
   '/memory': typeof MemoryRoute
   '/operations': typeof OperationsRoute
+  '/pairs': typeof PairsRoute
   '/profiles': typeof ProfilesRoute
   '/skills': typeof SkillsRoute
   '/tasks': typeof TasksRoute
@@ -695,6 +739,8 @@ export interface FileRoutesByTo {
   '/api/conductor-stop': typeof ApiConductorStopRoute
   '/api/connection-status': typeof ApiConnectionStatusRoute
   '/api/context-usage': typeof ApiContextUsageRoute
+  '/api/council-history': typeof ApiCouncilHistoryRoute
+  '/api/council-stream': typeof ApiCouncilStreamRoute
   '/api/crew-status': typeof ApiCrewStatusRoute
   '/api/events': typeof ApiEventsRoute
   '/api/files': typeof ApiFilesRoute
@@ -704,12 +750,14 @@ export interface FileRoutesByTo {
   '/api/hermes-tasks': typeof ApiHermesTasksRouteWithChildren
   '/api/hermes-tasks-assignees': typeof ApiHermesTasksAssigneesRoute
   '/api/history': typeof ApiHistoryRoute
+  '/api/host-clipboard': typeof ApiHostClipboardRoute
   '/api/hub-config': typeof ApiHubConfigRoute
   '/api/hub-image-upload': typeof ApiHubImageUploadRoute
   '/api/local-providers': typeof ApiLocalProvidersRoute
   '/api/me-chat-stream': typeof ApiMeChatStreamRoute
   '/api/memory': typeof ApiMemoryRouteWithChildren
   '/api/models': typeof ApiModelsRoute
+  '/api/pairs-ops': typeof ApiPairsOpsRoute
   '/api/paths': typeof ApiPathsRoute
   '/api/ping': typeof ApiPingRoute
   '/api/preview-file': typeof ApiPreviewFileRoute
@@ -773,6 +821,7 @@ export interface FileRoutesById {
   '/': typeof IndexRoute
   '/$': typeof SplatRoute
   '/conductor': typeof ConductorRoute
+  '/council': typeof CouncilRoute
   '/dashboard': typeof DashboardRoute
   '/files': typeof FilesRoute
   '/hub': typeof HubRoute
@@ -780,6 +829,7 @@ export interface FileRoutesById {
   '/me': typeof MeRoute
   '/memory': typeof MemoryRoute
   '/operations': typeof OperationsRoute
+  '/pairs': typeof PairsRoute
   '/profiles': typeof ProfilesRoute
   '/settings': typeof SettingsRouteWithChildren
   '/skills': typeof SkillsRoute
@@ -792,6 +842,8 @@ export interface FileRoutesById {
   '/api/conductor-stop': typeof ApiConductorStopRoute
   '/api/connection-status': typeof ApiConnectionStatusRoute
   '/api/context-usage': typeof ApiContextUsageRoute
+  '/api/council-history': typeof ApiCouncilHistoryRoute
+  '/api/council-stream': typeof ApiCouncilStreamRoute
   '/api/crew-status': typeof ApiCrewStatusRoute
   '/api/events': typeof ApiEventsRoute
   '/api/files': typeof ApiFilesRoute
@@ -801,12 +853,14 @@ export interface FileRoutesById {
   '/api/hermes-tasks': typeof ApiHermesTasksRouteWithChildren
   '/api/hermes-tasks-assignees': typeof ApiHermesTasksAssigneesRoute
   '/api/history': typeof ApiHistoryRoute
+  '/api/host-clipboard': typeof ApiHostClipboardRoute
   '/api/hub-config': typeof ApiHubConfigRoute
   '/api/hub-image-upload': typeof ApiHubImageUploadRoute
   '/api/local-providers': typeof ApiLocalProvidersRoute
   '/api/me-chat-stream': typeof ApiMeChatStreamRoute
   '/api/memory': typeof ApiMemoryRouteWithChildren
   '/api/models': typeof ApiModelsRoute
+  '/api/pairs-ops': typeof ApiPairsOpsRoute
   '/api/paths': typeof ApiPathsRoute
   '/api/ping': typeof ApiPingRoute
   '/api/preview-file': typeof ApiPreviewFileRoute
@@ -871,6 +925,7 @@ export interface FileRouteTypes {
     | '/'
     | '/$'
     | '/conductor'
+    | '/council'
     | '/dashboard'
     | '/files'
     | '/hub'
@@ -878,6 +933,7 @@ export interface FileRouteTypes {
     | '/me'
     | '/memory'
     | '/operations'
+    | '/pairs'
     | '/profiles'
     | '/settings'
     | '/skills'
@@ -890,6 +946,8 @@ export interface FileRouteTypes {
     | '/api/conductor-stop'
     | '/api/connection-status'
     | '/api/context-usage'
+    | '/api/council-history'
+    | '/api/council-stream'
     | '/api/crew-status'
     | '/api/events'
     | '/api/files'
@@ -899,12 +957,14 @@ export interface FileRouteTypes {
     | '/api/hermes-tasks'
     | '/api/hermes-tasks-assignees'
     | '/api/history'
+    | '/api/host-clipboard'
     | '/api/hub-config'
     | '/api/hub-image-upload'
     | '/api/local-providers'
     | '/api/me-chat-stream'
     | '/api/memory'
     | '/api/models'
+    | '/api/pairs-ops'
     | '/api/paths'
     | '/api/ping'
     | '/api/preview-file'
@@ -967,6 +1027,7 @@ export interface FileRouteTypes {
     | '/'
     | '/$'
     | '/conductor'
+    | '/council'
     | '/dashboard'
     | '/files'
     | '/hub'
@@ -974,6 +1035,7 @@ export interface FileRouteTypes {
     | '/me'
     | '/memory'
     | '/operations'
+    | '/pairs'
     | '/profiles'
     | '/skills'
     | '/tasks'
@@ -985,6 +1047,8 @@ export interface FileRouteTypes {
     | '/api/conductor-stop'
     | '/api/connection-status'
     | '/api/context-usage'
+    | '/api/council-history'
+    | '/api/council-stream'
     | '/api/crew-status'
     | '/api/events'
     | '/api/files'
@@ -994,12 +1058,14 @@ export interface FileRouteTypes {
     | '/api/hermes-tasks'
     | '/api/hermes-tasks-assignees'
     | '/api/history'
+    | '/api/host-clipboard'
     | '/api/hub-config'
     | '/api/hub-image-upload'
     | '/api/local-providers'
     | '/api/me-chat-stream'
     | '/api/memory'
     | '/api/models'
+    | '/api/pairs-ops'
     | '/api/paths'
     | '/api/ping'
     | '/api/preview-file'
@@ -1062,6 +1128,7 @@ export interface FileRouteTypes {
     | '/'
     | '/$'
     | '/conductor'
+    | '/council'
     | '/dashboard'
     | '/files'
     | '/hub'
@@ -1069,6 +1136,7 @@ export interface FileRouteTypes {
     | '/me'
     | '/memory'
     | '/operations'
+    | '/pairs'
     | '/profiles'
     | '/settings'
     | '/skills'
@@ -1081,6 +1149,8 @@ export interface FileRouteTypes {
     | '/api/conductor-stop'
     | '/api/connection-status'
     | '/api/context-usage'
+    | '/api/council-history'
+    | '/api/council-stream'
     | '/api/crew-status'
     | '/api/events'
     | '/api/files'
@@ -1090,12 +1160,14 @@ export interface FileRouteTypes {
     | '/api/hermes-tasks'
     | '/api/hermes-tasks-assignees'
     | '/api/history'
+    | '/api/host-clipboard'
     | '/api/hub-config'
     | '/api/hub-image-upload'
     | '/api/local-providers'
     | '/api/me-chat-stream'
     | '/api/memory'
     | '/api/models'
+    | '/api/pairs-ops'
     | '/api/paths'
     | '/api/ping'
     | '/api/preview-file'
@@ -1159,6 +1231,7 @@ export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   SplatRoute: typeof SplatRoute
   ConductorRoute: typeof ConductorRoute
+  CouncilRoute: typeof CouncilRoute
   DashboardRoute: typeof DashboardRoute
   FilesRoute: typeof FilesRoute
   HubRoute: typeof HubRoute
@@ -1166,6 +1239,7 @@ export interface RootRouteChildren {
   MeRoute: typeof MeRoute
   MemoryRoute: typeof MemoryRoute
   OperationsRoute: typeof OperationsRoute
+  PairsRoute: typeof PairsRoute
   ProfilesRoute: typeof ProfilesRoute
   SettingsRoute: typeof SettingsRouteWithChildren
   SkillsRoute: typeof SkillsRoute
@@ -1178,6 +1252,8 @@ export interface RootRouteChildren {
   ApiConductorStopRoute: typeof ApiConductorStopRoute
   ApiConnectionStatusRoute: typeof ApiConnectionStatusRoute
   ApiContextUsageRoute: typeof ApiContextUsageRoute
+  ApiCouncilHistoryRoute: typeof ApiCouncilHistoryRoute
+  ApiCouncilStreamRoute: typeof ApiCouncilStreamRoute
   ApiCrewStatusRoute: typeof ApiCrewStatusRoute
   ApiEventsRoute: typeof ApiEventsRoute
   ApiFilesRoute: typeof ApiFilesRoute
@@ -1187,12 +1263,14 @@ export interface RootRouteChildren {
   ApiHermesTasksRoute: typeof ApiHermesTasksRouteWithChildren
   ApiHermesTasksAssigneesRoute: typeof ApiHermesTasksAssigneesRoute
   ApiHistoryRoute: typeof ApiHistoryRoute
+  ApiHostClipboardRoute: typeof ApiHostClipboardRoute
   ApiHubConfigRoute: typeof ApiHubConfigRoute
   ApiHubImageUploadRoute: typeof ApiHubImageUploadRoute
   ApiLocalProvidersRoute: typeof ApiLocalProvidersRoute
   ApiMeChatStreamRoute: typeof ApiMeChatStreamRoute
   ApiMemoryRoute: typeof ApiMemoryRouteWithChildren
   ApiModelsRoute: typeof ApiModelsRoute
+  ApiPairsOpsRoute: typeof ApiPairsOpsRoute
   ApiPathsRoute: typeof ApiPathsRoute
   ApiPingRoute: typeof ApiPingRoute
   ApiPreviewFileRoute: typeof ApiPreviewFileRoute
@@ -1273,6 +1351,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ProfilesRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/pairs': {
+      id: '/pairs'
+      path: '/pairs'
+      fullPath: '/pairs'
+      preLoaderRoute: typeof PairsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/operations': {
       id: '/operations'
       path: '/operations'
@@ -1320,6 +1405,13 @@ declare module '@tanstack/react-router' {
       path: '/dashboard'
       fullPath: '/dashboard'
       preLoaderRoute: typeof DashboardRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/council': {
+      id: '/council'
+      path: '/council'
+      fullPath: '/council'
+      preLoaderRoute: typeof CouncilRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/conductor': {
@@ -1511,6 +1603,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiPathsRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/pairs-ops': {
+      id: '/api/pairs-ops'
+      path: '/api/pairs-ops'
+      fullPath: '/api/pairs-ops'
+      preLoaderRoute: typeof ApiPairsOpsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/models': {
       id: '/api/models'
       path: '/api/models'
@@ -1551,6 +1650,13 @@ declare module '@tanstack/react-router' {
       path: '/api/hub-config'
       fullPath: '/api/hub-config'
       preLoaderRoute: typeof ApiHubConfigRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/host-clipboard': {
+      id: '/api/host-clipboard'
+      path: '/api/host-clipboard'
+      fullPath: '/api/host-clipboard'
+      preLoaderRoute: typeof ApiHostClipboardRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/api/history': {
@@ -1614,6 +1720,20 @@ declare module '@tanstack/react-router' {
       path: '/api/crew-status'
       fullPath: '/api/crew-status'
       preLoaderRoute: typeof ApiCrewStatusRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/council-stream': {
+      id: '/api/council-stream'
+      path: '/api/council-stream'
+      fullPath: '/api/council-stream'
+      preLoaderRoute: typeof ApiCouncilStreamRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/council-history': {
+      id: '/api/council-history'
+      path: '/api/council-history'
+      fullPath: '/api/council-history'
+      preLoaderRoute: typeof ApiCouncilHistoryRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/api/context-usage': {
@@ -1995,6 +2115,7 @@ const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   SplatRoute: SplatRoute,
   ConductorRoute: ConductorRoute,
+  CouncilRoute: CouncilRoute,
   DashboardRoute: DashboardRoute,
   FilesRoute: FilesRoute,
   HubRoute: HubRoute,
@@ -2002,6 +2123,7 @@ const rootRouteChildren: RootRouteChildren = {
   MeRoute: MeRoute,
   MemoryRoute: MemoryRoute,
   OperationsRoute: OperationsRoute,
+  PairsRoute: PairsRoute,
   ProfilesRoute: ProfilesRoute,
   SettingsRoute: SettingsRouteWithChildren,
   SkillsRoute: SkillsRoute,
@@ -2014,6 +2136,8 @@ const rootRouteChildren: RootRouteChildren = {
   ApiConductorStopRoute: ApiConductorStopRoute,
   ApiConnectionStatusRoute: ApiConnectionStatusRoute,
   ApiContextUsageRoute: ApiContextUsageRoute,
+  ApiCouncilHistoryRoute: ApiCouncilHistoryRoute,
+  ApiCouncilStreamRoute: ApiCouncilStreamRoute,
   ApiCrewStatusRoute: ApiCrewStatusRoute,
   ApiEventsRoute: ApiEventsRoute,
   ApiFilesRoute: ApiFilesRoute,
@@ -2023,12 +2147,14 @@ const rootRouteChildren: RootRouteChildren = {
   ApiHermesTasksRoute: ApiHermesTasksRouteWithChildren,
   ApiHermesTasksAssigneesRoute: ApiHermesTasksAssigneesRoute,
   ApiHistoryRoute: ApiHistoryRoute,
+  ApiHostClipboardRoute: ApiHostClipboardRoute,
   ApiHubConfigRoute: ApiHubConfigRoute,
   ApiHubImageUploadRoute: ApiHubImageUploadRoute,
   ApiLocalProvidersRoute: ApiLocalProvidersRoute,
   ApiMeChatStreamRoute: ApiMeChatStreamRoute,
   ApiMemoryRoute: ApiMemoryRouteWithChildren,
   ApiModelsRoute: ApiModelsRoute,
+  ApiPairsOpsRoute: ApiPairsOpsRoute,
   ApiPathsRoute: ApiPathsRoute,
   ApiPingRoute: ApiPingRoute,
   ApiPreviewFileRoute: ApiPreviewFileRoute,

@@ -159,8 +159,11 @@ export function WorkspaceShell({ children }: WorkspaceShellProps) {
   const sessionsQuery = useQuery({
     queryKey: chatQueryKeys.sessions,
     queryFn: fetchSessions,
-    refetchInterval: 15_000,
-    staleTime: 10_000,
+    // 30s is enough for sidebar freshness; 15s was constant network + re-render noise
+    refetchInterval: 30_000,
+    staleTime: 20_000,
+    refetchIntervalInBackground: false,
+    refetchOnWindowFocus: true,
   })
 
   const sessions = sessionsQuery.data ?? []
@@ -352,6 +355,11 @@ export function WorkspaceShell({ children }: WorkspaceShellProps) {
                 visibility: isOnTerminalRoute ? 'visible' : 'hidden',
                 pointerEvents: isOnTerminalRoute ? 'auto' : 'none',
                 zIndex: isOnTerminalRoute ? 1 : -1,
+                // Reserve space for fixed mobile dock (input + quick keys)
+                // When keyboard open, dock sits on keyboard so only input height needed
+                paddingBottom: isMobile
+                  ? 'var(--term-input-h, 120px)'
+                  : undefined,
               }}
             >
               {isMobile && isOnTerminalRoute && (
@@ -365,9 +373,7 @@ export function WorkspaceShell({ children }: WorkspaceShellProps) {
                   />
                 </Suspense>
               </div>
-              {/* Mobile input bar — only mount on the terminal route.
-                  It uses fixed bottom positioning, so if it stays mounted while
-                  hidden it leaks onto other mobile pages like Operations. */}
+              {/* Mobile input dock — fixed; only mount on terminal route */}
               {isMobile && isOnTerminalRoute && <MobileTerminalInput />}
             </div>
 

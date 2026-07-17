@@ -1,7 +1,7 @@
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
 
-const DEFAULT_PANEL_HEIGHT = 280
+const DEFAULT_PANEL_HEIGHT = 440
 const MIN_PANEL_HEIGHT = 100
 
 export type TerminalTabStatus = 'active' | 'idle'
@@ -297,6 +297,16 @@ export const useTerminalPanelStore = create<TerminalPanelState>()(
     }),
     {
       name: 'terminal-panel-state',
+      version: 1,
+      // Bump a previously-persisted small height up to the new taller default
+      // (users who had set it larger keep their choice).
+      migrate: function migrate(persisted: unknown, _version: number): TerminalPanelState {
+        const s = (persisted ?? {}) as Partial<TerminalPanelState>
+        if (typeof s.panelHeight === 'number' && s.panelHeight < DEFAULT_PANEL_HEIGHT) {
+          s.panelHeight = DEFAULT_PANEL_HEIGHT
+        }
+        return s as TerminalPanelState
+      },
       partialize: function partialize(state) {
         return {
           isPanelOpen: state.isPanelOpen,

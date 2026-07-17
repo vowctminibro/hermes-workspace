@@ -118,6 +118,9 @@ export const Route = createFileRoute('/api/terminal-stream')({
             const detach = session.attach((evt) => {
               if (evt.event === 'data') {
                 send('data', evt.payload)
+              } else if (evt.event === 'clipboard') {
+                // Host already pbcopy'd; client dual-writes browser clipboard
+                send('clipboard', evt.payload)
               } else if (evt.event === 'exit') {
                 send('exit', evt.payload)
               } else if (evt.event === 'error') {

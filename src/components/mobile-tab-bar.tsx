@@ -2,6 +2,7 @@ import { useNavigate, useRouterState } from '@tanstack/react-router'
 import { HugeiconsIcon } from '@hugeicons/react'
 import {
   BrainIcon,
+  ChartIncreaseIcon,
   Chat01Icon,
   Clock01Icon,
   CommandLineIcon,
@@ -56,6 +57,13 @@ const TABS: Array<TabItem> = [
     icon: Chat01Icon,
     to: '/chat/main',
     match: (p) => p.startsWith('/chat') || p === '/new',
+  },
+  {
+    id: 'pairs',
+    label: 'Pairs',
+    icon: ChartIncreaseIcon,
+    to: '/pairs',
+    match: (p) => p.startsWith('/pairs'),
   },
   {
     id: 'files',
@@ -122,9 +130,23 @@ export function MobileTabBar() {
   void settings.mobileChatNavMode // reserved for future use
   const isOnChat =
     pathname.startsWith('/chat') || pathname === '/new' || pathname === '/'
+  const isOnTerminal = pathname.startsWith('/terminal')
+  // MobileTerminalInput toggles documentElement.kb-open while keyboard is up
+  const [kbOpen, setKbOpen] = useState(false)
+  useEffect(() => {
+    const sync = () =>
+      setKbOpen(document.documentElement.classList.contains('kb-open'))
+    sync()
+    const obs = new MutationObserver(sync)
+    obs.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ['class'],
+    })
+    return () => obs.disconnect()
+  }, [])
 
-  // Always hide tab bar on chat routes — iMessage/Telegram pattern
-  const isChatRoute = isOnChat
+  // Hide tab bar: chat always; terminal while keyboard is open (more xterm space)
+  const isChatRoute = isOnChat || (isOnTerminal && kbOpen)
 
   // Drag-to-switch: horizontal swipe across pill switches tabs
   const handlePillTouchStart = useCallback((event: TouchEvent<HTMLElement>) => {

@@ -1436,3 +1436,13 @@ code {
     background-color: rgba(255, 255, 255, 0);
   }
 }
+
+/* Terminal paint isolation — keeps Grok/TUI redraws from thrashing chat layout.
+   Avoid contain:size/strict — that breaks xterm FitAddon measurement. */
+.xterm {
+  contain: layout style;
+}
+.xterm-screen {
+  /* Prefer GPU layer for heavy ANSI redraws (Grok alt-screen) */
+  transform: translateZ(0);
+}

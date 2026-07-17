@@ -4,6 +4,7 @@ import {
   Activity01Icon,
   BrainIcon,
   Cancel01Icon,
+  ChartIncreaseIcon,
   Chat01Icon,
   Clock01Icon,
   CommandLineIcon,
@@ -47,6 +48,13 @@ const NAV_ITEMS = [
     icon: Rocket01Icon,
     to: '/hub',
     match: (p: string) => p.startsWith('/hub'),
+  },
+  {
+    id: 'pairs',
+    label: 'Pairs',
+    icon: ChartIncreaseIcon,
+    to: '/pairs',
+    match: (p: string) => p.startsWith('/pairs'),
   },
   {
     id: 'me',
